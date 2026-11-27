@@ -14,11 +14,13 @@ public class AppDbContext : DbContext
     public DbSet<TipoOperador> TiposOperador => Set<TipoOperador>();
     public DbSet<Categoria> Categorias => Set<Categoria>();
     public DbSet<Actividad> Actividades => Set<Actividad>();
+    public DbSet<MedioPago> MediosPago => Set<MedioPago>();
 
     // Usuarios
     public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<Cliente> Clientes => Set<Cliente>();
     public DbSet<Operador> Operadores => Set<Operador>();
+
 
     // Transaccional
     public DbSet<Cita> Citas => Set<Cita>();

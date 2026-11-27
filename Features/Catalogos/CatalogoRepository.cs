@@ -49,4 +49,22 @@ public class CatalogoRepository
         _context.TiposOperador.Add(tipo);
         await _context.SaveChangesAsync();
     }
+    // --- MEDIOS DE PAGO ---
+    public async Task<List<MedioPago>> ObtenerMediosPagoActivosAsync() =>
+        await _context.MediosPago.Where(m => m.Activo).ToListAsync();
+
+    public async Task<MedioPago?> ObtenerMedioPagoPorIdAsync(int id) =>
+        await _context.MediosPago.FindAsync(id);
+
+    public async Task CrearMedioPagoAsync(MedioPago medioPago)
+    {
+        _context.MediosPago.Add(medioPago);
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task ActualizarMedioPagoAsync(MedioPago medioPago)
+    {
+        _context.MediosPago.Update(medioPago);
+        await _context.SaveChangesAsync();
+    }
 }

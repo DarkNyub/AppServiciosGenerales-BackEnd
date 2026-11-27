@@ -1,3 +1,4 @@
+using System.Text.Json;
 using API.Shared.Enums;
 
 namespace API.Features.Citas;
@@ -14,39 +15,53 @@ public class CitaService
     public async Task<Cita> SolicitarCitaAsync(int usuarioId, SolicitarCitaDto dto)
     {
         var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
-        if (clienteId == null) throw new UnauthorizedAccessException("El usuario no tiene un perfil de cliente válido.");
+        if (clienteId == null)
+            throw new UnauthorizedAccessException("El usuario no tiene un perfil de cliente válido.");
 
         var precioBase = await _repository.ObtenerPrecioActividadAsync(dto.ActividadId);
-        if (precioBase == 0) throw new ArgumentException("Actividad no encontrada en el catálogo");
+        if (precioBase == 0)
+            throw new ArgumentException("Actividad no encontrada en el catálogo.");
 
-        int recargoTransporte = 15000; 
+        // Regla de negocio actual: Transporte fijo MVP (COP)
+        int recargoTransporte = 15000;
+        var recargosAdicionales = new List<RecargoAdicionalDto>();
+
+        // Si en el futuro aplicas recargos desde el backend (ej. tarifa nocturna), los agregas aquí:
+        // if (dto.FechaProgramada.Hour >= 19) recargosAdicionales.Add(new("Tarifa Nocturna", 10000));
+
+        int totalCalculado = precioBase + recargoTransporte + recargosAdicionales.Sum(r => r.Valor);
+
+        // Construimos el JSON oficial de auditoría (si el cliente no envió uno o para garantizar integridad)
+        var desgloseOficial = new DesglosePrecioDto(
+            PrecioServicio: precioBase,
+            RecargoTransporte: recargoTransporte,
+            RecargosAdicionales: recargosAdicionales,
+            Total: totalCalculado
+        );
+
+        var opcionesJson = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        string precioServicioJson = JsonSerializer.Serialize(desgloseOficial, opcionesJson);
 
         var cita = new Cita
         {
-            ClienteId = clienteId.Value, 
+            ClienteId = clienteId.Value,
             ActividadId = dto.ActividadId,
+            MedioPagoId = dto.MedioPagoId,
             FechaProgramada = dto.FechaProgramada,
-            
-            // Texto descriptivo ("Calle 123 #45-67")
             DireccionServicio = dto.DireccionServicio,
-            
-            // Coordenadas destino para el operador
             LatitudServicio = dto.LatitudServicio,
             LongitudServicio = dto.LongitudServicio,
-            
-            // Coordenadas de auditoría del cliente
             LatitudSolicitud = dto.LatitudSolicitud,
             LongitudSolicitud = dto.LongitudSolicitud,
-            
             Estado = EstadoCita.Pendiente,
-            PrecioServicio = precioBase,
-            RecargoTransporte = recargoTransporte
+            PrecioServicio = precioServicioJson,
+            RecargoTransporte = recargoTransporte,
+            PrecioTotal = totalCalculado
         };
 
         await _repository.CrearAsync(cita);
         return cita;
     }
-
     public async Task AsignarOperadorAsync(int citaId, int usuarioId)
     {
         // 1. Traducir el UsuarioId del token al OperadorId

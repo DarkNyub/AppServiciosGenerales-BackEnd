@@ -79,6 +79,47 @@ namespace API.Migrations
                     b.ToTable("Categorias");
                 });
 
+            modelBuilder.Entity("API.Features.Catalogos.MedioPago", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AceptaMultiplesMonedas")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Codigo")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ConfiguracionJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<bool>("EsPorApi")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("MonedaPorDefecto")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TipoIntegracion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("MediosPago");
+                });
+
             modelBuilder.Entity("API.Features.Catalogos.MedioTransporte", b =>
                 {
                     b.Property<int>("Id")
@@ -158,10 +199,17 @@ namespace API.Migrations
                     b.Property<double>("LongitudSolicitud")
                         .HasColumnType("double precision");
 
+                    b.Property<int?>("MedioPagoId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("OperadorId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("PrecioServicio")
+                    b.Property<string>("PrecioServicio")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("PrecioTotal")
                         .HasColumnType("integer");
 
                     b.Property<int>("RecargoTransporte")
@@ -172,6 +220,8 @@ namespace API.Migrations
                     b.HasIndex("ActividadId");
 
                     b.HasIndex("ClienteId");
+
+                    b.HasIndex("MedioPagoId");
 
                     b.HasIndex("OperadorId");
 
@@ -294,6 +344,11 @@ namespace API.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("API.Features.Catalogos.MedioPago", "MedioPago")
+                        .WithMany()
+                        .HasForeignKey("MedioPagoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("API.Features.Usuarios.Operador", "Operador")
                         .WithMany()
                         .HasForeignKey("OperadorId")
@@ -302,6 +357,8 @@ namespace API.Migrations
                     b.Navigation("Actividad");
 
                     b.Navigation("Cliente");
+
+                    b.Navigation("MedioPago");
 
                     b.Navigation("Operador");
                 });

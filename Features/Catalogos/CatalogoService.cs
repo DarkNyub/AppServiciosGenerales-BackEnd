@@ -48,4 +48,31 @@ public class CatalogoService
         await _repository.CrearTipoOperadorAsync(tipo);
         return tipo;
     }
+    public async Task<MedioPago> CrearMedioPagoAsync(CrearMedioPagoDto dto)
+    {
+        var medioPago = new MedioPago
+        {
+            Nombre = dto.Nombre,
+            Codigo = dto.Codigo.ToUpperInvariant(),
+            EsPorApi = dto.EsPorApi,
+            TipoIntegracion = dto.TipoIntegracion,
+            AceptaMultiplesMonedas = dto.AceptaMultiplesMonedas,
+            MonedaPorDefecto = dto.MonedaPorDefecto,
+            ConfiguracionJson = dto.ConfiguracionJson,
+            Activo = true
+        };
+
+        await _repository.CrearMedioPagoAsync(medioPago);
+        return medioPago;
+    }
+
+    public async Task<bool> CambiarEstadoMedioPagoAsync(int id, bool activo)
+    {
+        var medioPago = await _repository.ObtenerMedioPagoPorIdAsync(id);
+        if (medioPago == null) return false;
+
+        medioPago.Activo = activo;
+        await _repository.ActualizarMedioPagoAsync(medioPago);
+        return true;
+    }
 }

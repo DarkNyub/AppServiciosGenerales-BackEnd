@@ -11,3 +11,25 @@ public record CrearCategoriaDto(string Nombre, string? ImagenUrl);
 public record CrearActividadDto(string Nombre, int CategoriaId, int PrecioBase, bool RequiereEquipo, string? ImagenUrl);
 public record CrearMedioTransporteDto(string Nombre);
 public record CrearTipoOperadorDto(string Nombre);
+// --- DTOs DE MEDIOS DE PAGO ---
+public record MedioPagoDto(
+    int Id,
+    string Nombre,
+    string Codigo,
+    bool EsPorApi,
+    string TipoIntegracion,
+    bool AceptaMultiplesMonedas,
+    string MonedaPorDefecto
+);
+
+public record CrearMedioPagoDto(
+    string Nombre,
+    string Codigo,
+    bool EsPorApi,
+    string TipoIntegracion,
+    bool AceptaMultiplesMonedas = false,
+    string MonedaPorDefecto = "COP",
+    string? ConfiguracionJson = null
+);
+
+public record CambiarEstadoMedioPagoDto(bool Activo);

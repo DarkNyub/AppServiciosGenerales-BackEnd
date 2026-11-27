@@ -66,4 +66,33 @@ public class CatalogosController : ControllerBase
     [HttpPost("tipos-operador")]
     public async Task<IActionResult> CrearTipoOperador([FromBody] CrearTipoOperadorDto dto) => 
         Ok(await _service.CrearTipoOperadorAsync(dto));
+
+    // --- ENDPOINTS DE MEDIOS DE PAGO ---
+
+    /// <summary>Devuelve únicamente los medios de pago activos para mostrar en Flutter.</summary>
+    [HttpGet("medios-pago")]
+    public async Task<IActionResult> ObtenerMediosPago()
+    {
+        var medios = await _repository.ObtenerMediosPagoActivosAsync();
+        var dtos = medios.Select(m => new MedioPagoDto(
+            m.Id, m.Nombre, m.Codigo, m.EsPorApi, m.TipoIntegracion, m.AceptaMultiplesMonedas, m.MonedaPorDefecto
+        ));
+        return Ok(dtos);
+    }
+
+    [Authorize(Roles = "Administrador")]
+    [HttpPost("medios-pago")]
+    public async Task<IActionResult> CrearMedioPago([FromBody] CrearMedioPagoDto dto) =>
+        Ok(await _service.CrearMedioPagoAsync(dto));
+
+    /// <summary>Permite activar o desactivar un medio de pago en caliente sin recompilar.</summary>
+    [Authorize(Roles = "Administrador")]
+    [HttpPatch("medios-pago/{id:int}/estado")]
+    public async Task<IActionResult> CambiarEstadoMedioPago(int id, [FromBody] CambiarEstadoMedioPagoDto dto)
+    {
+        var actualizado = await _service.CambiarEstadoMedioPagoAsync(id, dto.Activo);
+        if (!actualizado) return NotFound(new { Mensaje = "Medio de pago no encontrado." });
+
+        return Ok(new { Mensaje = $"Medio de pago {(dto.Activo ? "habilitado" : "deshabilitado")} correctamente." });
+    }
 }
