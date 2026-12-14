@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using System.Text;
-using API.Shared.Middleware; // Asumiendo que crearemos el middleware en el paso 2
+using API.Shared.Middleware;
 
 // 1. Crear un bloque try-catch global para el arranque
 try 
@@ -115,6 +115,9 @@ try
     });
 
     var app = builder.Build();
+
+    // Captura excepciones no controladas en todo el pipeline antes de Swagger, CORS, Auth y Controllers
+    app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
 
     app.UseSwagger();
     app.UseSwaggerUI();
