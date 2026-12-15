@@ -19,7 +19,7 @@ public class JwtTokenService
     {
         // 1. Obtener la clave secreta desde appsettings.json
         var jwtSettings = _configuration.GetSection("Jwt");
-        var key = Encoding.ASCII.GetBytes(jwtSettings["Key"]!);
+        var key = Encoding.UTF8.GetBytes(jwtSettings["Key"]!);
 
         // 2. Definir los "Claims" (Datos que viajan dentro del token)
         var claims = new List<Claim>

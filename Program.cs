@@ -37,24 +37,27 @@ try
 
 
     // =======================================
-    // JWT Authentication (12h, minimalista)
+    // JWT Authentication (validación estricta)
     // =======================================
     var jwtKey = builder.Configuration["Jwt:Key"]
         ?? throw new InvalidOperationException("JWT Key not configured");
+    var jwtIssuer = builder.Configuration["Jwt:Issuer"]
+        ?? throw new InvalidOperationException("JWT Issuer not configured");
+    var jwtAudience = builder.Configuration["Jwt:Audience"]
+        ?? throw new InvalidOperationException("JWT Audience not configured");
 
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddJwtBearer(options =>
         {
             options.TokenValidationParameters = new TokenValidationParameters
             {
-                ValidateIssuer = false,
-                ValidateAudience = false,
+                ValidateIssuer = true,
+                ValidIssuer = jwtIssuer,
+                ValidateAudience = true,
+                ValidAudience = jwtAudience,
+                ValidateLifetime = true,
                 ValidateIssuerSigningKey = true,
-
-                IssuerSigningKey = new SymmetricSecurityKey(
-                    Encoding.UTF8.GetBytes(jwtKey)
-                ),
-
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
                 ClockSkew = TimeSpan.Zero
             };
         });
@@ -119,8 +122,21 @@ try
     // Captura excepciones no controladas en todo el pipeline antes de Swagger, CORS, Auth y Controllers
     app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
 
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    // Security headers base (Ing. de seguridad)
+    app.Use(async (context, next) =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["X-Frame-Options"] = "DENY";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        await next();
+    });
+
+    // Swagger disponible en local (Development) o si se habilita explícitamente por variable Swagger__Enabled
+    if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Swagger:Enabled"))
+    {
+        app.UseSwagger();
+        app.UseSwaggerUI();
+    }
 
     app.UseHttpsRedirection();
 
@@ -128,7 +144,7 @@ try
     app.UseCors("AllowAll");
 
     // EL ORDEN ES CRÍTICO: Primero Autenticar, luego Autorizar
-    app.UseAuthentication(); 
+    app.UseAuthentication();
     app.UseAuthorization();
 
     app.MapControllers();
