@@ -4,6 +4,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace API.Features.Autenticacion;
 
+/// <summary>
+/// Gestiona la consulta y actualización de credenciales de usuarios en PostgreSQL.
+/// </summary>
+/// <remarks>
+/// Flujo: Login, refresh-token y actualización de contraseña.
+/// Reglas: Compara correos de forma normalizada (case-insensitive) usando consultas parametrizadas de EF Core.
+/// </remarks>
 public class AutenticacionRepository
 {
     private readonly AppDbContext _context;
@@ -15,15 +22,13 @@ public class AutenticacionRepository
 
     public async Task<Usuario?> ObtenerUsuarioPorEmailAsync(string email)
     {
-        return await _context.Usuarios.FirstOrDefaultAsync(u => u.Email == email);
+        var emailNormalizado = email.Trim().ToLowerInvariant();
+        return await _context.Usuarios
+            .FirstOrDefaultAsync(u => u.Email.ToLower() == emailNormalizado);
     }
 
-    // --- NUEVO MÉTODO AÑADIDO ---
-    public async Task<Usuario?> ObtenerUsuarioPorIdAsync(int id)
-    {
-        return await _context.Usuarios.FirstOrDefaultAsync(u => u.Id == id);
-    }
-    // ----------------------------
+    public async Task<Usuario?> ObtenerUsuarioPorIdAsync(int id) =>
+        await _context.Usuarios.FirstOrDefaultAsync(u => u.Id == id);
 
     public async Task ActualizarUsuarioAsync(Usuario usuario)
     {
