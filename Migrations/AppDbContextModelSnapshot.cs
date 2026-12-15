@@ -17,7 +17,7 @@ namespace API.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -140,26 +140,6 @@ namespace API.Migrations
                     b.ToTable("MediosTransporte");
                 });
 
-            modelBuilder.Entity("API.Features.Catalogos.TipoOperador", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<bool>("Activo")
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("Nombre")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("TiposOperador");
-                });
-
             modelBuilder.Entity("API.Features.Citas.Cita", b =>
                 {
                     b.Property<int>("Id")
@@ -212,9 +192,6 @@ namespace API.Migrations
                     b.Property<int>("PrecioTotal")
                         .HasColumnType("integer");
 
-                    b.Property<int>("RecargoTransporte")
-                        .HasColumnType("integer");
-
                     b.HasKey("Id");
 
                     b.HasIndex("ActividadId");
@@ -258,27 +235,67 @@ namespace API.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("CuentaPagoValidada")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("Disponible")
                         .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("FechaAprobacionKycUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("KycAntecedentesAprobado")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("KycIdentidadAprobado")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("KycProveedorReferencia")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("MedioPagoId")
+                        .HasColumnType("integer");
 
                     b.Property<int>("MedioTransporteId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("TipoOperadorId")
-                        .HasColumnType("integer");
+                    b.Property<string>("NumeroCuentaPago")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<int>("UsuarioId")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MedioTransporteId");
+                    b.HasIndex("MedioPagoId");
 
-                    b.HasIndex("TipoOperadorId");
+                    b.HasIndex("MedioTransporteId");
 
                     b.HasIndex("UsuarioId");
 
                     b.ToTable("Operadores");
+                });
+
+            modelBuilder.Entity("API.Features.Usuarios.OperadorActividad", b =>
+                {
+                    b.Property<int>("OperadorId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ActividadId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("FechaAsignacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OperadorId", "ActividadId");
+
+                    b.HasIndex("ActividadId");
+
+                    b.ToTable("OperadorActividades");
                 });
 
             modelBuilder.Entity("API.Features.Usuarios.Usuario", b =>
@@ -376,15 +393,14 @@ namespace API.Migrations
 
             modelBuilder.Entity("API.Features.Usuarios.Operador", b =>
                 {
+                    b.HasOne("API.Features.Catalogos.MedioPago", "MedioPago")
+                        .WithMany()
+                        .HasForeignKey("MedioPagoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("API.Features.Catalogos.MedioTransporte", "MedioTransporte")
                         .WithMany()
                         .HasForeignKey("MedioTransporteId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("API.Features.Catalogos.TipoOperador", "TipoOperador")
-                        .WithMany()
-                        .HasForeignKey("TipoOperadorId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -394,16 +410,45 @@ namespace API.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("MedioPago");
+
                     b.Navigation("MedioTransporte");
 
-                    b.Navigation("TipoOperador");
-
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("API.Features.Usuarios.OperadorActividad", b =>
+                {
+                    b.HasOne("API.Features.Catalogos.Actividad", "Actividad")
+                        .WithMany("OperadorActividades")
+                        .HasForeignKey("ActividadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("API.Features.Usuarios.Operador", "Operador")
+                        .WithMany("OperadorActividades")
+                        .HasForeignKey("OperadorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Actividad");
+
+                    b.Navigation("Operador");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.Actividad", b =>
+                {
+                    b.Navigation("OperadorActividades");
                 });
 
             modelBuilder.Entity("API.Features.Catalogos.Categoria", b =>
                 {
                     b.Navigation("Actividades");
+                });
+
+            modelBuilder.Entity("API.Features.Usuarios.Operador", b =>
+                {
+                    b.Navigation("OperadorActividades");
                 });
 #pragma warning restore 612, 618
         }

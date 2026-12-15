@@ -1,8 +1,12 @@
 namespace API.Features.Citas;
 
 /// <summary>
-/// DTO recibido desde la App Cliente al solicitar un servicio.
+/// DTO recibido desde la App Cliente al solicitar un servicio (sin montos ni tarifas).
 /// </summary>
+/// <remarks>
+/// Flujo: Solicitud inicial de Cita.
+/// Reglas: Toda tarifa y recargo se calcula exclusivamente en el Backend (.NET 10).
+/// </remarks>
 public record SolicitarCitaDto(
     int ActividadId,
     DateTime FechaProgramada,
@@ -11,21 +15,22 @@ public record SolicitarCitaDto(
     double LongitudServicio,
     double LatitudSolicitud,
     double LongitudSolicitud,
-    string? PrecioServicio = null, // JSON serializado con el desglose de auditoría
-    int? MedioPagoId = null        // ID del medio de pago seleccionado
+    int? MedioPagoId = null
 );
 
 /// <summary>
-/// Estructura estándar para construir o validar el JSON de auditoría de precios.
+/// Ítem individual dentro del desglose JSONB de una Cita (montos enteros en COP).
+/// </summary>
+public record ItemTarifaDto(string Codigo, string Concepto, int Valor);
+
+/// <summary>
+/// Estructura oficial persistida en Citas.PrecioServicio (jsonb) con cuadre exacto contra PrecioTotal.
 /// </summary>
 public record DesglosePrecioDto(
-    int PrecioServicio,
-    int RecargoTransporte,
-    List<RecargoAdicionalDto> RecargosAdicionales,
+    string Moneda,
+    List<ItemTarifaDto> Items,
     int Total
 );
-
-public record RecargoAdicionalDto(string Concepto, int Valor);
 
 public record RespuestaCitaDto(
     string Mensaje,

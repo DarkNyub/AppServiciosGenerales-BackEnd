@@ -2,6 +2,13 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace API.Features.Usuarios;
 
+/// <summary>
+/// Expone los endpoints públicos de registro para Clientes y Operadores.
+/// </summary>
+/// <remarks>
+/// Flujo: Alta de usuarios en App Cliente y App Prestador.
+/// Reglas: Mapea validaciones de dominio a 400/409 y delega fallos inesperados al middleware global.
+/// </remarks>
 [ApiController]
 [Route("api/[controller]")]
 public class UsuariosController : ControllerBase
@@ -21,9 +28,13 @@ public class UsuariosController : ControllerBase
             var result = await _usuarioService.RegistrarClienteAsync(dto);
             return Ok(new RespuestaUsuarioDto("Cliente registrado con éxito", result.Token, result.UsuarioId, result.ClienteId));
         }
-        catch (Exception ex)
+        catch (ArgumentException ex)
         {
             return BadRequest(new { Mensaje = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { Mensaje = ex.Message });
         }
     }
 
@@ -33,11 +44,19 @@ public class UsuariosController : ControllerBase
         try
         {
             var result = await _usuarioService.RegistrarOperadorAsync(dto);
-            return Ok(new RespuestaUsuarioDto("Operador registrado con éxito", result.Token, result.UsuarioId, result.OperadorId));
+            return Ok(new RespuestaUsuarioDto(
+                "Operador registrado con éxito. Tu cuenta quedó pendiente de validación KYC y bancaria.",
+                result.Token,
+                result.UsuarioId,
+                result.OperadorId));
         }
-        catch (Exception ex)
+        catch (ArgumentException ex)
         {
             return BadRequest(new { Mensaje = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { Mensaje = ex.Message });
         }
     }
 }

@@ -1,9 +1,16 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims; // Necesario para leer el token
 
 namespace API.Features.Citas;
 
+/// <summary>
+/// Expone los endpoints protegidos para solicitar, asignar y finalizar Citas.
+/// </summary>
+/// <remarks>
+/// Flujo: Operación principal de servicios entre App Cliente y App Prestador.
+/// Reglas: Extrae siempre el UsuarioId desde el JWT y retorna el desglose financiero calculado por servidor.
+/// </remarks>
 [Authorize]
 [ApiController]
 [Route("api/[controller]")]
@@ -16,11 +23,8 @@ public class CitasController : ControllerBase
         _citaService = citaService;
     }
 
-    // Helper interno para no repetir código
-    private int ObtenerUsuarioIdDelToken()
-    {
-        return int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-    }
+    private int ObtenerUsuarioIdDelToken() =>
+        int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     [Authorize(Roles = "Cliente")]
     [HttpPost("solicitar")]
@@ -30,9 +34,13 @@ public class CitasController : ControllerBase
         {
             var usuarioId = ObtenerUsuarioIdDelToken();
             var cita = await _citaService.SolicitarCitaAsync(usuarioId, dto);
-            return Ok(new RespuestaCitaDto("Servicio solicitado", cita.Id, cita.PrecioTotal));
+            return Ok(new RespuestaCitaDto("Servicio solicitado", cita.Id, cita.PrecioTotal, cita.PrecioServicio));
         }
-        catch (Exception ex)
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(new { Mensaje = ex.Message });
+        }
+        catch (ArgumentException ex)
         {
             return BadRequest(new { Mensaje = ex.Message });
         }
@@ -40,7 +48,7 @@ public class CitasController : ControllerBase
 
     [Authorize(Roles = "Operador")]
     [HttpPut("{id}/asignar")]
-    public async Task<IActionResult> AsignarOperador(int id) // Ya no necesitamos DTO
+    public async Task<IActionResult> AsignarOperador(int id)
     {
         try
         {
@@ -48,9 +56,17 @@ public class CitasController : ControllerBase
             await _citaService.AsignarOperadorAsync(id, usuarioId);
             return Ok(new RespuestaCitaDto("Operador asignado con éxito"));
         }
-        catch (Exception ex)
+        catch (UnauthorizedAccessException ex)
         {
-            return BadRequest(new { Mensaje = ex.Message });
+            return Unauthorized(new { Mensaje = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { Mensaje = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { Mensaje = ex.Message });
         }
     }
 
@@ -64,9 +80,13 @@ public class CitasController : ControllerBase
             await _citaService.FinalizarCitaAsync(id, usuarioId);
             return Ok(new RespuestaCitaDto("Servicio finalizado exitosamente. Listo para auditoría y cobro."));
         }
-        catch (Exception ex)
+        catch (UnauthorizedAccessException ex)
         {
-            return BadRequest(new { Mensaje = ex.Message });
+            return Unauthorized(new { Mensaje = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { Mensaje = ex.Message });
         }
     }
 }

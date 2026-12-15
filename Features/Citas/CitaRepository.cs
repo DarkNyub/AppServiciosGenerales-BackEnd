@@ -1,8 +1,17 @@
 using API.Data;
+using API.Features.Catalogos;
+using API.Features.Usuarios;
 using Microsoft.EntityFrameworkCore;
 
 namespace API.Features.Citas;
 
+/// <summary>
+/// Gestiona el acceso a datos de Citas y validaciones de perfiles/catálogos asociados.
+/// </summary>
+/// <remarks>
+/// Flujo: Solicitud, asignación y cierre de servicios.
+/// Reglas: Consulta únicamente actividades y medios de pago activos en PostgreSQL.
+/// </remarks>
 public class CitaRepository
 {
     private readonly AppDbContext _context;
@@ -12,16 +21,16 @@ public class CitaRepository
         _context = context;
     }
 
-    public async Task<Cita?> ObtenerPorIdAsync(int id)
-    {
-        return await _context.Citas.FindAsync(id);
-    }
+    public async Task<Cita?> ObtenerPorIdAsync(int id) =>
+        await _context.Citas.FindAsync(id);
 
-    public async Task<int> ObtenerPrecioActividadAsync(int actividadId)
-    {
-        var actividad = await _context.Actividades.FindAsync(actividadId);
-        return actividad?.PrecioBase ?? 0;
-    }
+    public async Task<Actividad?> ObtenerActividadActivaAsync(int actividadId) =>
+        await _context.Actividades
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == actividadId && a.Activo);
+
+    public async Task<bool> ExisteMedioPagoActivoAsync(int medioPagoId) =>
+        await _context.MediosPago.AnyAsync(m => m.Id == medioPagoId && m.Activo);
 
     public async Task CrearAsync(Cita cita)
     {
@@ -43,11 +52,9 @@ public class CitaRepository
         return cliente?.Id;
     }
 
-    public async Task<int?> ObtenerOperadorIdPorUsuarioIdAsync(int usuarioId)
-    {
-        var operador = await _context.Operadores
+    public async Task<Operador?> ObtenerOperadorConActividadesPorUsuarioIdAsync(int usuarioId) =>
+        await _context.Operadores
+            .Include(o => o.OperadorActividades)
             .AsNoTracking()
             .FirstOrDefaultAsync(o => o.UsuarioId == usuarioId);
-        return operador?.Id;
-    }
 }

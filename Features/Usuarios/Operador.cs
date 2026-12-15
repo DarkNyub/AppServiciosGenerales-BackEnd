@@ -1,20 +1,45 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using API.Features.Catalogos;
 
 namespace API.Features.Usuarios;
 
+/// <summary>
+/// Perfil operativo del prestador de servicios con checks KYC delegados y datos bancarios de dispersión.
+/// </summary>
+/// <remarks>
+/// Flujo: Registro, validación KYC/bancaria, disponibilidad y emparejamiento de Citas.
+/// Reglas: No almacena archivos KYC; exige checks obligatorios aprobados antes de operar (Disponible = true).
+/// </remarks>
 public class Operador
 {
     public int Id { get; set; }
-    
+
     public int UsuarioId { get; set; }
     public Usuario Usuario { get; set; } = null!;
-    
-    public bool Disponible { get; set; } = false; // Para el switch de "Conectado/Desconectado" en la app
-    
-    // Relaciones con los catálogos
+
+    /// <summary>Indica si el prestador está conectado para recibir ofertas; nace en false hasta aprobar checks.</summary>
+    public bool Disponible { get; set; } = false;
+
+    // --- MOVILIDAD ---
     public int MedioTransporteId { get; set; }
     public MedioTransporte MedioTransporte { get; set; } = null!;
-    
-    public int TipoOperadorId { get; set; }
-    public TipoOperador TipoOperador { get; set; } = null!;
+
+    // --- DATOS BANCARIOS PARA DISPERSIÓN (CAPTURADOS EN APP PRESTADOR) ---
+    public int? MedioPagoId { get; set; }
+    public MedioPago? MedioPago { get; set; }
+    public string NumeroCuentaPago { get; set; } = string.Empty;
+
+    // --- CHECKS KYC DELEGADOS A TERCERO Y VALIDACIÓN BANCARIA (SIN ARCHIVOS EN BD) ---
+    public bool KycIdentidadAprobado { get; set; } = false;
+    public bool KycAntecedentesAprobado { get; set; } = false;
+    public bool CuentaPagoValidada { get; set; } = false;
+    public string? KycProveedorReferencia { get; set; }
+    public DateTime? FechaAprobacionKycUtc { get; set; }
+
+    /// <summary>Evalúa si el operador cumple todos los checks obligatorios para activarse y recibir ofertas.</summary>
+    [NotMapped]
+    public bool PuedeOperar => KycIdentidadAprobado && KycAntecedentesAprobado && CuentaPagoValidada;
+
+    // --- RELACIÓN M:N CON ACTIVIDADES HABILITADAS ---
+    public ICollection<OperadorActividad> OperadorActividades { get; set; } = new List<OperadorActividad>();
 }

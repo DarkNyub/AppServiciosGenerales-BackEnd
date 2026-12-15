@@ -5,6 +5,13 @@ using API.Shared.Enums;
 
 namespace API.Features.Citas;
 
+/// <summary>
+/// Entidad transaccional central que representa un servicio solicitado (genérica multi-vertical OCP).
+/// </summary>
+/// <remarks>
+/// Flujo: Ciclo de vida completo del servicio desde solicitud hasta cierre y liquidación.
+/// Reglas: Todos los recargos viven en PrecioServicio (jsonb) y su suma cuadra exactamente con PrecioTotal (int COP).
+/// </remarks>
 public class Cita
 {
     public int Id { get; set; }
@@ -18,7 +25,6 @@ public class Cita
     public int ActividadId { get; set; }
     public Actividad Actividad { get; set; } = null!;
 
-    // Enlace opcional al medio de pago seleccionado por el cliente
     public int? MedioPagoId { get; set; }
     public MedioPago? MedioPago { get; set; }
 
@@ -36,20 +42,15 @@ public class Cita
     public double LatitudSolicitud { get; set; }
     public double LongitudSolicitud { get; set; }
 
-    // --- DESGLOSE FINANCIERO Y AUDITORÍA ---
+    // --- DESGLOSE FINANCIERO Y AUDITORÍA (100 % SERVIDOR) ---
     /// <summary>
-    /// Almacena el desglose completo en formato JSON (tarifa base, recargos nocturnos, express, etc.).
+    /// Desglose variable en JSONB (tarifa base, movilidad/transporte, nocturno, festivo, insumos, etc.).
     /// </summary>
     [Column(TypeName = "jsonb")]
     public string PrecioServicio { get; set; } = "{}";
 
     /// <summary>
-    /// Abono fijo o calculado para el transporte del operador (COP).
-    /// </summary>
-    public int RecargoTransporte { get; set; }
-
-    /// <summary>
-    /// Total final a cobrar (COP). Persistido para agilizar reportes y cierres de caja.
+    /// Total final exacto a cobrar en pesos colombianos (COP). Debe cuadrar con la suma de PrecioServicio.
     /// </summary>
     public int PrecioTotal { get; set; }
 }

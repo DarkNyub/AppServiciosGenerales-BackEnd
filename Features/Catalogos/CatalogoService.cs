@@ -1,5 +1,12 @@
 namespace API.Features.Catalogos;
 
+/// <summary>
+/// Orquesta la creación y administración de catálogos dinámicos del sistema.
+/// </summary>
+/// <remarks>
+/// Flujo: Administración de catálogos (OCP).
+/// Reglas: Normaliza códigos en mayúsculas y habilita nuevos verticales sin recompilar.
+/// </remarks>
 public class CatalogoService
 {
     private readonly CatalogoRepository _repository;
@@ -11,10 +18,11 @@ public class CatalogoService
 
     public async Task<Categoria> CrearCategoriaAsync(CrearCategoriaDto dto)
     {
-        var categoria = new Categoria { 
-            Nombre = dto.Nombre, 
-            ImagenUrl = dto.ImagenUrl, // Asignamos la imagen
-            Activo = true 
+        var categoria = new Categoria
+        {
+            Nombre = dto.Nombre.Trim(),
+            ImagenUrl = dto.ImagenUrl,
+            Activo = true
         };
         await _repository.CrearCategoriaAsync(categoria);
         return categoria;
@@ -22,14 +30,14 @@ public class CatalogoService
 
     public async Task<Actividad> CrearActividadAsync(CrearActividadDto dto)
     {
-        var actividad = new Actividad 
-        { 
-            Nombre = dto.Nombre, 
-            CategoriaId = dto.CategoriaId, 
-            PrecioBase = dto.PrecioBase, 
+        var actividad = new Actividad
+        {
+            Nombre = dto.Nombre.Trim(),
+            CategoriaId = dto.CategoriaId,
+            PrecioBase = dto.PrecioBase,
             RequiereEquipo = dto.RequiereEquipo,
-            ImagenUrl = dto.ImagenUrl, // Asignamos la imagen
-            Activo = true 
+            ImagenUrl = dto.ImagenUrl,
+            Activo = true
         };
         await _repository.CrearActividadAsync(actividad);
         return actividad;
@@ -37,27 +45,21 @@ public class CatalogoService
 
     public async Task<MedioTransporte> CrearMedioTransporteAsync(CrearMedioTransporteDto dto)
     {
-        var medio = new MedioTransporte { Nombre = dto.Nombre, Activo = true };
+        var medio = new MedioTransporte { Nombre = dto.Nombre.Trim(), Activo = true };
         await _repository.CrearMedioTransporteAsync(medio);
         return medio;
     }
 
-    public async Task<TipoOperador> CrearTipoOperadorAsync(CrearTipoOperadorDto dto)
-    {
-        var tipo = new TipoOperador { Nombre = dto.Nombre, Activo = true };
-        await _repository.CrearTipoOperadorAsync(tipo);
-        return tipo;
-    }
     public async Task<MedioPago> CrearMedioPagoAsync(CrearMedioPagoDto dto)
     {
         var medioPago = new MedioPago
         {
-            Nombre = dto.Nombre,
-            Codigo = dto.Codigo.ToUpperInvariant(),
+            Nombre = dto.Nombre.Trim(),
+            Codigo = dto.Codigo.Trim().ToUpperInvariant(),
             EsPorApi = dto.EsPorApi,
-            TipoIntegracion = dto.TipoIntegracion,
+            TipoIntegracion = dto.TipoIntegracion.Trim(),
             AceptaMultiplesMonedas = dto.AceptaMultiplesMonedas,
-            MonedaPorDefecto = dto.MonedaPorDefecto,
+            MonedaPorDefecto = dto.MonedaPorDefecto.Trim().ToUpperInvariant(),
             ConfiguracionJson = dto.ConfiguracionJson,
             Activo = true
         };

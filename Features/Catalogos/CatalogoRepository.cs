@@ -3,6 +3,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace API.Features.Catalogos;
 
+/// <summary>
+/// Gestiona la persistencia y consulta de catálogos dinámicos activos en PostgreSQL.
+/// </summary>
+/// <remarks>
+/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Transporte y Medios de Pago).
+/// Reglas: Filtra registros activos desde BD bajo principio OCP multi-vertical.
+/// </remarks>
 public class CatalogoRepository
 {
     private readonly AppDbContext _context;
@@ -13,17 +20,14 @@ public class CatalogoRepository
     }
 
     // --- LECTURAS (GET) ---
-    public async Task<List<Categoria>> ObtenerCategoriasAsync() => 
+    public async Task<List<Categoria>> ObtenerCategoriasAsync() =>
         await _context.Categorias.Where(c => c.Activo).ToListAsync();
 
-    public async Task<List<Actividad>> ObtenerActividadesAsync() => 
+    public async Task<List<Actividad>> ObtenerActividadesAsync() =>
         await _context.Actividades.Include(a => a.Categoria).Where(a => a.Activo).ToListAsync();
 
-    public async Task<List<MedioTransporte>> ObtenerMediosTransporteAsync() => 
+    public async Task<List<MedioTransporte>> ObtenerMediosTransporteAsync() =>
         await _context.MediosTransporte.Where(m => m.Activo).ToListAsync();
-
-    public async Task<List<TipoOperador>> ObtenerTiposOperadorAsync() => 
-        await _context.TiposOperador.Where(t => t.Activo).ToListAsync();
 
     // --- ESCRITURAS (POST) ---
     public async Task CrearCategoriaAsync(Categoria categoria)
@@ -44,11 +48,6 @@ public class CatalogoRepository
         await _context.SaveChangesAsync();
     }
 
-    public async Task CrearTipoOperadorAsync(TipoOperador tipo)
-    {
-        _context.TiposOperador.Add(tipo);
-        await _context.SaveChangesAsync();
-    }
     // --- MEDIOS DE PAGO ---
     public async Task<List<MedioPago>> ObtenerMediosPagoActivosAsync() =>
         await _context.MediosPago.Where(m => m.Activo).ToListAsync();
