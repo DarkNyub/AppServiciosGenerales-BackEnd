@@ -7,7 +7,7 @@ namespace API.Features.Catalogos;
 /// Expone los catálogos dinámicos activos para las apps móviles y administración.
 /// </summary>
 /// <remarks>
-/// Flujo: Exploración de servicios y registro de prestadores.
+/// Flujo: Exploración de servicios, cobertura por ciudad y registro de prestadores.
 /// Reglas: Entrega únicamente registros activos desde PostgreSQL y exige rol Administrador para escritura.
 /// </remarks>
 [ApiController]
@@ -60,6 +60,51 @@ public class CatalogosController : ControllerBase
     [HttpPost("medios-transporte")]
     public async Task<IActionResult> CrearMedioTransporte([FromBody] CrearMedioTransporteDto dto) =>
         Ok(await _service.CrearMedioTransporteAsync(dto));
+
+    /// <summary>
+    /// Devuelve las ciudades activas con su departamento, país, divisa y coordenadas.
+    /// </summary>
+    [HttpGet("ciudades")]
+    public async Task<IActionResult> ObtenerCiudades()
+    {
+        var ciudades = await _repository.ObtenerCiudadesActivasAsync();
+        var dtos = ciudades.Select(c => new CiudadDto(
+            c.Id,
+            c.Nombre,
+            c.CodigoDane,
+            c.Departamento.Nombre,
+            c.Pais.Nombre,
+            c.Pais.Moneda,
+            c.Latitud,
+            c.Longitud
+        ));
+        return Ok(dtos);
+    }
+
+    /// <summary>
+    /// Crea o actualiza la tarifa base y recargos JSONB de una actividad en una ciudad.
+    /// </summary>
+    [Authorize(Roles = "Administrador")]
+    [HttpPost("tarifas")]
+    public async Task<IActionResult> GuardarTarifa([FromBody] GuardarTarifaActividadCiudadDto dto)
+    {
+        try
+        {
+            var tarifa = await _service.GuardarTarifaActividadCiudadAsync(dto);
+            return Ok(new TarifaActividadCiudadDto(
+                tarifa.Id,
+                tarifa.ActividadId,
+                tarifa.CiudadId,
+                tarifa.PrecioBase,
+                tarifa.RecargosJson,
+                tarifa.Activo
+            ));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+    }
 
     /// <summary>
     /// Devuelve únicamente los medios de pago activos configurados en base de datos.

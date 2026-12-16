@@ -93,12 +93,28 @@ public class UsuarioService
             Telefono = dto.Telefono.Trim(),
             Rol = RolUsuario.Operador
         };
+        
+        int ciudadIdResuelto;
+        if (dto.CiudadId.HasValue)
+        {
+            if (!await _repository.ExisteCiudadActivaAsync(dto.CiudadId.Value))
+                throw new ArgumentException("La ciudad de operación seleccionada no existe o está inactiva.");
+            ciudadIdResuelto = dto.CiudadId.Value;
+        }
+        else
+        {
+            var ciudadesActivas = await _repository.ObtenerCiudadIdsActivasAsync();
+            if (ciudadesActivas.Count != 1)
+                throw new ArgumentException("Debes seleccionar una ciudad de operación activa.");
+            ciudadIdResuelto = ciudadesActivas[0];
+        }
 
         var operador = new Operador
         {
             Usuario = usuario,
             MedioTransporteId = dto.MedioTransporteId,
             MedioPagoId = dto.MedioPagoId,
+            CiudadId = ciudadIdResuelto,
             NumeroCuentaPago = dto.NumeroCuentaPago.Trim(),
             // Regla crítica: ningún operador inicia disponible ni con KYC aprobado
             Disponible = false,

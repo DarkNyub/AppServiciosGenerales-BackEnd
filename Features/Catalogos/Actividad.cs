@@ -7,7 +7,7 @@ namespace API.Features.Catalogos;
 /// </summary>
 /// <remarks>
 /// Flujo: Catálogo multi-vertical (OCP) y emparejamiento de Citas.
-/// Reglas: Gobierna nuevos verticales desde BD sin tocar código fuente; se enlaza M:N con Operadores.
+/// Reglas: Gobierna nuevos verticales desde BD sin tocar código fuente; se enlaza M:N con Operadores y tarifas por ciudad.
 /// </remarks>
 public class Actividad
 {
@@ -23,4 +23,5 @@ public class Actividad
     public bool Activo { get; set; } = true;
 
     public ICollection<OperadorActividad> OperadorActividades { get; set; } = new List<OperadorActividad>();
+    public ICollection<TarifaActividadCiudad> TarifasPorCiudad { get; set; } = new List<TarifaActividadCiudad>();
 }

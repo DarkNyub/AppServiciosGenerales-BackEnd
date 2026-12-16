@@ -6,11 +6,11 @@ using Microsoft.EntityFrameworkCore;
 namespace API.Features.Citas;
 
 /// <summary>
-/// Gestiona el acceso a datos de Citas y validaciones de perfiles/catálogos asociados.
+/// Gestiona el acceso a datos de Citas, ciudades activas y tarifas configuradas en PostgreSQL.
 /// </summary>
 /// <remarks>
-/// Flujo: Solicitud, asignación y cierre de servicios.
-/// Reglas: Consulta únicamente actividades y medios de pago activos en PostgreSQL.
+/// Flujo: Cotización, solicitud, asignación y cierre de servicios.
+/// Reglas: Consulta únicamente actividades, ciudades, tarifas y medios de pago activos en PostgreSQL.
 /// </remarks>
 public class CitaRepository
 {
@@ -28,6 +28,24 @@ public class CitaRepository
         await _context.Actividades
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == actividadId && a.Activo);
+
+    public async Task<Ciudad?> ObtenerCiudadActivaPorIdAsync(int ciudadId) =>
+        await _context.Ciudades
+            .Include(c => c.Pais)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == ciudadId && c.Activo && c.Departamento.Activo && c.Pais.Activo);
+
+    public async Task<List<Ciudad>> ObtenerCiudadesActivasAsync() =>
+        await _context.Ciudades
+            .Include(c => c.Pais)
+            .AsNoTracking()
+            .Where(c => c.Activo && c.Departamento.Activo && c.Pais.Activo)
+            .ToListAsync();
+
+    public async Task<TarifaActividadCiudad?> ObtenerTarifaActivaAsync(int actividadId, int ciudadId) =>
+        await _context.TarifasActividadCiudad
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.ActividadId == actividadId && t.CiudadId == ciudadId && t.Activo);
 
     public async Task<bool> ExisteMedioPagoActivoAsync(int medioPagoId) =>
         await _context.MediosPago.AnyAsync(m => m.Id == medioPagoId && m.Activo);

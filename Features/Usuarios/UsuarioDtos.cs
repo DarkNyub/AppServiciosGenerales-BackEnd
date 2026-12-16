@@ -26,7 +26,8 @@ public record RegistroOperadorDto(
     int MedioTransporteId,
     List<int> ActividadIds,
     int MedioPagoId,
-    string NumeroCuentaPago
+    string NumeroCuentaPago,
+    int? CiudadId = null
 );
 
 public record RespuestaUsuarioDto(

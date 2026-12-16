@@ -34,6 +34,15 @@ public class UsuarioRepository
             .Select(a => a.Id)
             .ToListAsync();
 
+    public async Task<bool> ExisteCiudadActivaAsync(int ciudadId) =>
+        await _context.Ciudades.AnyAsync(c => c.Id == ciudadId && c.Activo && c.Departamento.Activo && c.Pais.Activo);
+
+    public async Task<List<int>> ObtenerCiudadIdsActivasAsync() =>
+        await _context.Ciudades
+            .Where(c => c.Activo && c.Departamento.Activo && c.Pais.Activo)
+            .Select(c => c.Id)
+            .ToListAsync();
+
     public async Task CrearClienteAsync(Cliente cliente)
     {
         _context.Clientes.Add(cliente);

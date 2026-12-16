@@ -28,6 +28,9 @@ public class Cita
     public int? MedioPagoId { get; set; }
     public MedioPago? MedioPago { get; set; }
 
+    public int? CiudadId { get; set; }
+    public Ciudad? Ciudad { get; set; }
+
     public DateTime FechaSolicitud { get; set; } = DateTime.UtcNow;
     public DateTime FechaProgramada { get; set; }
 

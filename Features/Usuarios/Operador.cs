@@ -24,6 +24,10 @@ public class Operador
     public int MedioTransporteId { get; set; }
     public MedioTransporte MedioTransporte { get; set; } = null!;
 
+    // --- COBERTURA GEOGRÁFICA (CIUDAD BASE PARA MATCHING) ---
+    public int? CiudadId { get; set; }
+    public Ciudad? Ciudad { get; set; }
+
     // --- DATOS BANCARIOS PARA DISPERSIÓN (CAPTURADOS EN APP PRESTADOR) ---
     public int? MedioPagoId { get; set; }
     public MedioPago? MedioPago { get; set; }

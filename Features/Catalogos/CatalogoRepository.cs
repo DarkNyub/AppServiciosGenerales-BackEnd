@@ -7,8 +7,8 @@ namespace API.Features.Catalogos;
 /// Gestiona la persistencia y consulta de catálogos dinámicos activos en PostgreSQL.
 /// </summary>
 /// <remarks>
-/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Transporte y Medios de Pago).
-/// Reglas: Filtra registros activos desde BD bajo principio OCP multi-vertical.
+/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Ciudades, Tarifas, Transporte y Medios de Pago).
+/// Reglas: Filtra registros activos desde BD bajo principio OCP multi-vertical y multi-ciudad.
 /// </remarks>
 public class CatalogoRepository
 {
@@ -29,7 +29,26 @@ public class CatalogoRepository
     public async Task<List<MedioTransporte>> ObtenerMediosTransporteAsync() =>
         await _context.MediosTransporte.Where(m => m.Activo).ToListAsync();
 
-    // --- ESCRITURAS (POST) ---
+    public async Task<List<Ciudad>> ObtenerCiudadesActivasAsync() =>
+        await _context.Ciudades
+            .Include(c => c.Departamento)
+            .Include(c => c.Pais)
+            .Where(c => c.Activo && c.Departamento.Activo && c.Pais.Activo)
+            .OrderBy(c => c.Nombre)
+            .AsNoTracking()
+            .ToListAsync();
+
+    public async Task<bool> ExisteActividadActivaAsync(int actividadId) =>
+        await _context.Actividades.AnyAsync(a => a.Id == actividadId && a.Activo);
+
+    public async Task<bool> ExisteCiudadActivaAsync(int ciudadId) =>
+        await _context.Ciudades.AnyAsync(c => c.Id == ciudadId && c.Activo);
+
+    public async Task<TarifaActividadCiudad?> ObtenerTarifaAsync(int actividadId, int ciudadId) =>
+        await _context.TarifasActividadCiudad
+            .FirstOrDefaultAsync(t => t.ActividadId == actividadId && t.CiudadId == ciudadId);
+
+    // --- ESCRITURAS (POST / UPSERT) ---
     public async Task CrearCategoriaAsync(Categoria categoria)
     {
         _context.Categorias.Add(categoria);
@@ -45,6 +64,16 @@ public class CatalogoRepository
     public async Task CrearMedioTransporteAsync(MedioTransporte medio)
     {
         _context.MediosTransporte.Add(medio);
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task GuardarTarifaAsync(TarifaActividadCiudad tarifa, bool esNueva)
+    {
+        if (esNueva)
+            _context.TarifasActividadCiudad.Add(tarifa);
+        else
+            _context.TarifasActividadCiudad.Update(tarifa);
+
         await _context.SaveChangesAsync();
     }
 

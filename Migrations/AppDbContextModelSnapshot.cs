@@ -79,6 +79,80 @@ namespace API.Migrations
                     b.ToTable("Categorias");
                 });
 
+            modelBuilder.Entity("API.Features.Catalogos.Ciudad", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CodigoDane")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("DepartamentoId")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("Latitud")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Longitud")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("PaisId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DepartamentoId");
+
+                    b.HasIndex("PaisId", "CodigoDane")
+                        .IsUnique();
+
+                    b.ToTable("Ciudades");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.Departamento", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CodigoDane")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Iso2")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("PaisId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaisId", "CodigoDane")
+                        .IsUnique();
+
+                    b.ToTable("Departamentos");
+                });
+
             modelBuilder.Entity("API.Features.Catalogos.MedioPago", b =>
                 {
                     b.Property<int>("Id")
@@ -140,6 +214,79 @@ namespace API.Migrations
                     b.ToTable("MediosTransporte");
                 });
 
+            modelBuilder.Entity("API.Features.Catalogos.Pais", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("IndicativoTelefonico")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Iso2")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Iso3")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Moneda")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Iso2")
+                        .IsUnique();
+
+                    b.ToTable("Paises");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.TarifaActividadCiudad", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActividadId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("CiudadId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PrecioBase")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RecargosJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CiudadId");
+
+                    b.HasIndex("ActividadId", "CiudadId")
+                        .IsUnique();
+
+                    b.ToTable("TarifasActividadCiudad");
+                });
+
             modelBuilder.Entity("API.Features.Citas.Cita", b =>
                 {
                     b.Property<int>("Id")
@@ -149,6 +296,9 @@ namespace API.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int>("ActividadId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CiudadId")
                         .HasColumnType("integer");
 
                     b.Property<int>("ClienteId")
@@ -196,6 +346,8 @@ namespace API.Migrations
 
                     b.HasIndex("ActividadId");
 
+                    b.HasIndex("CiudadId");
+
                     b.HasIndex("ClienteId");
 
                     b.HasIndex("MedioPagoId");
@@ -235,6 +387,9 @@ namespace API.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("CiudadId")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("CuentaPagoValidada")
                         .HasColumnType("boolean");
 
@@ -267,6 +422,8 @@ namespace API.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CiudadId");
 
                     b.HasIndex("MedioPagoId");
 
@@ -333,6 +490,9 @@ namespace API.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Email")
+                        .IsUnique();
+
                     b.ToTable("Usuarios");
                 });
 
@@ -347,6 +507,55 @@ namespace API.Migrations
                     b.Navigation("Categoria");
                 });
 
+            modelBuilder.Entity("API.Features.Catalogos.Ciudad", b =>
+                {
+                    b.HasOne("API.Features.Catalogos.Departamento", "Departamento")
+                        .WithMany("Ciudades")
+                        .HasForeignKey("DepartamentoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("API.Features.Catalogos.Pais", "Pais")
+                        .WithMany("Ciudades")
+                        .HasForeignKey("PaisId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Departamento");
+
+                    b.Navigation("Pais");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.Departamento", b =>
+                {
+                    b.HasOne("API.Features.Catalogos.Pais", "Pais")
+                        .WithMany("Departamentos")
+                        .HasForeignKey("PaisId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Pais");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.TarifaActividadCiudad", b =>
+                {
+                    b.HasOne("API.Features.Catalogos.Actividad", "Actividad")
+                        .WithMany("TarifasPorCiudad")
+                        .HasForeignKey("ActividadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("API.Features.Catalogos.Ciudad", "Ciudad")
+                        .WithMany("Tarifas")
+                        .HasForeignKey("CiudadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Actividad");
+
+                    b.Navigation("Ciudad");
+                });
+
             modelBuilder.Entity("API.Features.Citas.Cita", b =>
                 {
                     b.HasOne("API.Features.Catalogos.Actividad", "Actividad")
@@ -354,6 +563,11 @@ namespace API.Migrations
                         .HasForeignKey("ActividadId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("API.Features.Catalogos.Ciudad", "Ciudad")
+                        .WithMany()
+                        .HasForeignKey("CiudadId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("API.Features.Usuarios.Cliente", "Cliente")
                         .WithMany()
@@ -372,6 +586,8 @@ namespace API.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Actividad");
+
+                    b.Navigation("Ciudad");
 
                     b.Navigation("Cliente");
 
@@ -393,6 +609,11 @@ namespace API.Migrations
 
             modelBuilder.Entity("API.Features.Usuarios.Operador", b =>
                 {
+                    b.HasOne("API.Features.Catalogos.Ciudad", "Ciudad")
+                        .WithMany()
+                        .HasForeignKey("CiudadId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("API.Features.Catalogos.MedioPago", "MedioPago")
                         .WithMany()
                         .HasForeignKey("MedioPagoId")
@@ -409,6 +630,8 @@ namespace API.Migrations
                         .HasForeignKey("UsuarioId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Ciudad");
 
                     b.Navigation("MedioPago");
 
@@ -439,11 +662,30 @@ namespace API.Migrations
             modelBuilder.Entity("API.Features.Catalogos.Actividad", b =>
                 {
                     b.Navigation("OperadorActividades");
+
+                    b.Navigation("TarifasPorCiudad");
                 });
 
             modelBuilder.Entity("API.Features.Catalogos.Categoria", b =>
                 {
                     b.Navigation("Actividades");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.Ciudad", b =>
+                {
+                    b.Navigation("Tarifas");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.Departamento", b =>
+                {
+                    b.Navigation("Ciudades");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.Pais", b =>
+                {
+                    b.Navigation("Ciudades");
+
+                    b.Navigation("Departamentos");
                 });
 
             modelBuilder.Entity("API.Features.Usuarios.Operador", b =>

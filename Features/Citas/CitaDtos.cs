@@ -5,7 +5,7 @@ namespace API.Features.Citas;
 /// </summary>
 /// <remarks>
 /// Flujo: Solicitud inicial de Cita.
-/// Reglas: Toda tarifa y recargo se calcula exclusivamente en el Backend (.NET 10).
+/// Reglas: Toda tarifa y recargo se calcula exclusivamente en el Backend (.NET 10) según ciudad y actividad.
 /// </remarks>
 public record SolicitarCitaDto(
     int ActividadId,
@@ -15,7 +15,17 @@ public record SolicitarCitaDto(
     double LongitudServicio,
     double LatitudSolicitud,
     double LongitudSolicitud,
-    int? MedioPagoId = null
+    int? MedioPagoId = null,
+    int? CiudadId = null
+);
+
+/// <summary>
+/// DTO de entrada para consultar la cotización oficial antes de confirmar la solicitud.
+/// </summary>
+public record CotizarCitaDto(
+    int ActividadId,
+    DateTime FechaProgramada,
+    int? CiudadId = null
 );
 
 /// <summary>
@@ -30,6 +40,19 @@ public record DesglosePrecioDto(
     string Moneda,
     List<ItemTarifaDto> Items,
     int Total
+);
+
+/// <summary>
+/// Respuesta oficial de cotización devuelta por POST /api/Citas/cotizar.
+/// </summary>
+public record CotizacionCitaDto(
+    int ActividadId,
+    int CiudadId,
+    string CiudadNombre,
+    string Moneda,
+    List<ItemTarifaDto> Items,
+    int PrecioTotal,
+    string DesgloseJson
 );
 
 public record RespuestaCitaDto(

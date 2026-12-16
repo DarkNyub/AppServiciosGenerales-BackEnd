@@ -10,16 +10,20 @@ namespace API.Data;
 /// </summary>
 /// <remarks>
 /// Flujo: Persistencia transaccional y catálogos dinámicos del Backend Central.
-/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves compuestas e índices críticos.
+/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas y correo).
 /// </remarks>
 public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
-    // Catálogos
+    // Catálogos Geográficos y Operativos
+    public DbSet<Pais> Paises => Set<Pais>();
+    public DbSet<Departamento> Departamentos => Set<Departamento>();
+    public DbSet<Ciudad> Ciudades => Set<Ciudad>();
     public DbSet<MedioTransporte> MediosTransporte => Set<MedioTransporte>();
     public DbSet<Categoria> Categorias => Set<Categoria>();
     public DbSet<Actividad> Actividades => Set<Actividad>();
+    public DbSet<TarifaActividadCiudad> TarifasActividadCiudad => Set<TarifaActividadCiudad>();
     public DbSet<MedioPago> MediosPago => Set<MedioPago>();
 
     // Usuarios
@@ -35,7 +39,30 @@ public class AppDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
-        // Relación muchos-a-muchos Operador <-> Actividad (reemplaza TiposOperador)
+        // Unicidad de correo electrónico en Usuarios (evita duplicados por concurrencia)
+        modelBuilder.Entity<Usuario>()
+            .HasIndex(u => u.Email)
+            .IsUnique();
+
+        // Claves naturales geográficas compatibles con ISO y DIVIPOLA (DANE)
+        modelBuilder.Entity<Pais>()
+            .HasIndex(p => p.Iso2)
+            .IsUnique();
+
+        modelBuilder.Entity<Departamento>()
+            .HasIndex(d => new { d.PaisId, d.CodigoDane })
+            .IsUnique();
+
+        modelBuilder.Entity<Ciudad>()
+            .HasIndex(c => new { c.PaisId, c.CodigoDane })
+            .IsUnique();
+
+        // Una sola tarifa parametrizada por combinación Actividad + Ciudad
+        modelBuilder.Entity<TarifaActividadCiudad>()
+            .HasIndex(t => new { t.ActividadId, t.CiudadId })
+            .IsUnique();
+
+        // Relación muchos-a-muchos Operador <-> Actividad
         modelBuilder.Entity<OperadorActividad>()
             .HasKey(oa => new { oa.OperadorId, oa.ActividadId });
 

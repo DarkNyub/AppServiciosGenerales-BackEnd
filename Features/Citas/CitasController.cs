@@ -25,6 +25,23 @@ public class CitasController : ControllerBase
 
     private int ObtenerUsuarioIdDelToken() =>
         int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    
+    /// <summary>
+    /// Devuelve la cotización oficial desglosada desde PostgreSQL para la actividad y ciudad indicadas.
+    /// </summary>
+    [HttpPost("cotizar")]
+    public async Task<IActionResult> CotizarCita([FromBody] CotizarCitaDto dto)
+    {
+        try
+        {
+            var cotizacion = await _citaService.CotizarCitaAsync(dto);
+            return Ok(cotizacion);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+    }
 
     [Authorize(Roles = "Cliente")]
     [HttpPost("solicitar")]
