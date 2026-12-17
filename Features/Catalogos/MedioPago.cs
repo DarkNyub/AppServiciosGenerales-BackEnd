@@ -4,8 +4,11 @@ namespace API.Features.Catalogos;
 
 /// <summary>
 /// Catálogo parametrizable de medios de pago disponibles en la plataforma.
-/// Permite habilitar/deshabilitar pasarelas o métodos desde BD sin recompilar.
 /// </summary>
+/// <remarks>
+/// Flujo: Selección de pago en App Cliente y dispersión bancaria en App Prestador.
+/// Reglas: Permite habilitar/deshabilitar pasarelas e íconos (ImagenUrl) desde BD sin recompilar; ConfiguracionJson nunca se expone al cliente.
+/// </remarks>
 public class MedioPago
 {
     public int Id { get; set; }
@@ -27,6 +30,9 @@ public class MedioPago
 
     /// <summary>Moneda principal de operación (Por defecto COP para Colombia).</summary>
     public string MonedaPorDefecto { get; set; } = "COP";
+
+    /// <summary>URL pública del ícono o logo oficial del medio de pago (AppServiciosGenerales-Images).</summary>
+    public string? ImagenUrl { get; set; }
 
     /// <summary>
     /// Metadatos técnicos de integración en JSON (ej. endpoints, entorno sandbox/prod).

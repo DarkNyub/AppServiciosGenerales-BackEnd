@@ -5,11 +5,11 @@ using Microsoft.AspNetCore.Mvc;
 namespace API.Features.Catalogos;
 
 /// <summary>
-/// Expone los catálogos dinámicos activos para las apps móviles y administración.
+/// Expone los catálogos dinámicos y parámetros públicos activos para las apps móviles y administración.
 /// </summary>
 /// <remarks>
-/// Flujo: Exploración de servicios, formularios dinámicos, cobertura por ciudad y registro de prestadores.
-/// Reglas: Entrega únicamente registros activos desde PostgreSQL y exige rol Administrador para escritura.
+/// Flujo: Exploración de servicios, formularios dinámicos, cobertura por ciudad, parámetros UI y registro de prestadores.
+/// Reglas: Entrega únicamente registros activos desde PostgreSQL (cero hardcode) y exige rol Administrador para escritura.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
@@ -101,11 +101,50 @@ public class CatalogosController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Devuelve los parámetros públicos activos (umbrales operativos y listas UI) gobernados desde BD.
+    /// </summary>
+    [HttpGet("parametros-publicos")]
+    public async Task<IActionResult> ObtenerParametrosPublicos()
+    {
+        var parametros = await _repository.ObtenerParametrosPublicosAsync();
+        var dtos = parametros.Select(p => new ParametroSistemaDto(
+            p.Clave,
+            p.Valor,
+            p.TipoDato,
+            p.Descripcion
+        ));
+        return Ok(dtos);
+    }
+
+    /// <summary>
+    /// Crea o actualiza un parámetro operativo o de UI en caliente (uso exclusivo de Administrador).
+    /// </summary>
+    [Authorize(Roles = "Administrador")]
+    [HttpPost("parametros")]
+    public async Task<IActionResult> GuardarParametro([FromBody] GuardarParametroSistemaDto dto)
+    {
+        try
+        {
+            var parametro = await _service.GuardarParametroSistemaAsync(dto);
+            return Ok(new ParametroSistemaDto(
+                parametro.Clave,
+                parametro.Valor,
+                parametro.TipoDato,
+                parametro.Descripcion
+            ));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+    }
+
     [HttpGet("medios-transporte")]
     public async Task<IActionResult> ObtenerMediosTransporte()
     {
         var medios = await _repository.ObtenerMediosTransporteAsync();
-        return Ok(medios.Select(m => new MedioTransporteDto(m.Id, m.Nombre)));
+        return Ok(medios.Select(m => new MedioTransporteDto(m.Id, m.Nombre, m.ImagenUrl)));
     }
 
     [Authorize(Roles = "Administrador")]
@@ -159,14 +198,21 @@ public class CatalogosController : ControllerBase
     }
 
     /// <summary>
-    /// Devuelve únicamente los medios de pago activos configurados en base de datos.
+    /// Devuelve únicamente los medios de pago activos configurados en base de datos (con su ImagenUrl).
     /// </summary>
     [HttpGet("medios-pago")]
     public async Task<IActionResult> ObtenerMediosPago()
     {
         var medios = await _repository.ObtenerMediosPagoActivosAsync();
         var dtos = medios.Select(m => new MedioPagoDto(
-            m.Id, m.Nombre, m.Codigo, m.EsPorApi, m.TipoIntegracion, m.AceptaMultiplesMonedas, m.MonedaPorDefecto
+            m.Id,
+            m.Nombre,
+            m.Codigo,
+            m.EsPorApi,
+            m.TipoIntegracion,
+            m.AceptaMultiplesMonedas,
+            m.MonedaPorDefecto,
+            m.ImagenUrl
         ));
         return Ok(dtos);
     }

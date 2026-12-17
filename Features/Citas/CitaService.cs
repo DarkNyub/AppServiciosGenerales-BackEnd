@@ -10,12 +10,14 @@ namespace API.Features.Citas;
 /// </summary>
 /// <remarks>
 /// Flujo: Ciclo de vida central de una Cita.
-/// Reglas: Tarifas 100 % servidor, JSON == PrecioTotal, UTC, recurrencia <= 14 días cita por cita y aislamiento Ley 1581.
+/// Reglas: Tarifas y umbrales operativos gobernados 100 % desde PostgreSQL (cero hardcode), JSON == PrecioTotal, UTC y Ley 1581.
 /// </remarks>
 public class CitaService
 {
-    private const int MaximoDiasRecurrencia = 14;
-    private const int MaximoLongitudTextoCampo = 1000;
+    private const string ClaveHorasAnticipacionMinima = "HORAS_ANTICIPACION_MINIMA";
+    private const string ClaveMaximoDiasRecurrencia = "MAXIMO_DIAS_RECURRENCIA";
+    private const string ClaveMaximoDiasProgramacion = "MAXIMO_DIAS_PROGRAMACION";
+    private const string ClaveMaximoLongitudTextoCampo = "MAXIMO_LONGITUD_TEXTO_CAMPO";
 
     private static readonly JsonSerializerOptions OpcionesJson = new()
     {
@@ -35,7 +37,20 @@ public class CitaService
     /// </summary>
     public async Task<CotizacionCitaDto> CotizarCitaAsync(CotizarCitaDto dto)
     {
-        var fechaProgramadaUtc = NormalizarYValidarFechaProgramadaUtc(dto.FechaProgramada);
+        var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync(
+        [
+            ClaveHorasAnticipacionMinima,
+            ClaveMaximoDiasProgramacion
+        ]);
+        int horasAnticipacionMinima = ObtenerEnteroObligatorio(parametros, ClaveHorasAnticipacionMinima);
+        int maximoDiasProgramacion = ObtenerEnteroObligatorio(parametros, ClaveMaximoDiasProgramacion);
+
+        var fechaProgramadaUtc = NormalizarYValidarFechaProgramadaUtc(
+            dto.FechaProgramada,
+            horasAnticipacionMinima,
+            maximoDiasProgramacion
+        );
+
         var (ciudad, desglose, desgloseJson) = await CalcularDesgloseOficialAsync(
             dto.ActividadId,
             fechaProgramadaUtc,
@@ -54,11 +69,11 @@ public class CitaService
     }
 
     /// <summary>
-    /// Crea una Cita única o una serie recurrente (máx. 14 días, cita por cita) validando campos dinámicos y Ley 1581.
+    /// Crea una Cita única o una serie recurrente validando umbrales en BD, campos dinámicos y Ley 1581.
     /// </summary>
     /// <remarks>
     /// Flujo: Solicitud de servicio desde App Cliente.
-    /// Reglas: Genera una fila independiente por sesión enlazada por GrupoRecurrenciaId; exige consentimiento Ley 1581 si existen campos sensibles.
+    /// Reglas: Lee límites de anticipación, programación, recurrencia y longitud desde ParametrosSistema; genera citas independientes por sesión.
     /// </remarks>
     public async Task<List<Cita>> SolicitarCitaAsync(int usuarioId, SolicitarCitaDto dto)
     {
@@ -69,8 +84,26 @@ public class CitaService
         if (dto.MedioPagoId.HasValue && !await _repository.ExisteMedioPagoActivoAsync(dto.MedioPagoId.Value))
             throw new ArgumentException("El medio de pago seleccionado no existe o está inactivo.");
 
+        var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync(
+        [
+            ClaveHorasAnticipacionMinima,
+            ClaveMaximoDiasRecurrencia,
+            ClaveMaximoDiasProgramacion,
+            ClaveMaximoLongitudTextoCampo
+        ]);
+        int horasAnticipacionMinima = ObtenerEnteroObligatorio(parametros, ClaveHorasAnticipacionMinima);
+        int maximoDiasRecurrencia = ObtenerEnteroObligatorio(parametros, ClaveMaximoDiasRecurrencia);
+        int maximoDiasProgramacion = ObtenerEnteroObligatorio(parametros, ClaveMaximoDiasProgramacion);
+        int maximoLongitudTextoCampo = ObtenerEnteroObligatorio(parametros, ClaveMaximoLongitudTextoCampo);
+
         var ahoraUtc = DateTime.UtcNow;
-        var fechasOrdenadasUtc = ConstruirYValidarFechasRecurrenciaUtc(dto.FechaProgramada, dto.FechasAdicionales);
+        var fechasOrdenadasUtc = ConstruirYValidarFechasRecurrenciaUtc(
+            dto.FechaProgramada,
+            dto.FechasAdicionales,
+            horasAnticipacionMinima,
+            maximoDiasProgramacion,
+            maximoDiasRecurrencia
+        );
 
         // Validar campos configurables de la etapa Solicitud y consentimiento Ley 1581
         var camposSolicitud = await _repository.ObtenerCamposActivosPorActividadYEtapaAsync(
@@ -82,7 +115,11 @@ public class CitaService
         if (tieneCamposSensibles && !dto.AceptaTratamientoDatosSensibles)
             throw new ArgumentException("Esta actividad captura datos sensibles y requiere aceptar la autorización de tratamiento de datos (Ley 1581).");
 
-        var respuestasValidadas = ValidarYConstruirRespuestas(camposSolicitud, dto.RespuestasCampos);
+        var respuestasValidadas = ValidarYConstruirRespuestas(
+            camposSolicitud,
+            dto.RespuestasCampos,
+            maximoLongitudTextoCampo
+        );
         DateTime? fechaAceptacionLey1581Utc = (tieneCamposSensibles || dto.AceptaTratamientoDatosSensibles)
             ? ahoraUtc
             : null;
@@ -137,10 +174,6 @@ public class CitaService
     /// <summary>
     /// Retorna las respuestas de formulario de una Cita aplicando aislamiento estricto bajo Ley 1581 (Anti-IDOR).
     /// </summary>
-    /// <remarks>
-    /// Flujo: Consulta segura de requisitos clínicos/operativos de una Cita.
-    /// Reglas: Solo accede el Cliente dueño, el Operador asignado mientras la cita está activa (Asignada/EnCamino) o un Administrador.
-    /// </remarks>
     public async Task<List<CitaRespuestaCampoDto>> ObtenerRespuestasCitaAsync(int citaId, int usuarioId, string rol)
     {
         var cita = await _repository.ObtenerConRespuestasPorIdAsync(citaId);
@@ -194,10 +227,6 @@ public class CitaService
     /// <summary>
     /// Cancela una cita puntual del cliente o también las citas subsecuentes del mismo grupo recurrente.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Cancelación flexible cita por cita desde App Cliente.
-    /// Reglas: Verifica titularidad del cliente y solo cancela citas en estado Pendiente o Asignada.
-    /// </remarks>
     public async Task<List<int>> CancelarCitaClienteAsync(int citaId, int usuarioId, bool cancelarSubsecuentes)
     {
         var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
@@ -284,43 +313,68 @@ public class CitaService
         await _repository.ActualizarAsync(cita);
     }
 
-    private static DateTime NormalizarYValidarFechaProgramadaUtc(DateTime fechaProgramada)
+    private static int ObtenerEnteroObligatorio(Dictionary<string, string> parametros, string clave)
+    {
+        if (!parametros.TryGetValue(clave, out var raw) ||
+            !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int valor))
+        {
+            throw new InvalidOperationException($"El parámetro del sistema '{clave}' no está configurado correctamente en base de datos.");
+        }
+
+        return valor;
+    }
+
+    private static DateTime NormalizarYValidarFechaProgramadaUtc(
+        DateTime fechaProgramada,
+        int horasAnticipacionMinima,
+        int maximoDiasProgramacion)
     {
         var ahoraUtc = DateTime.UtcNow;
         var fechaUtc = fechaProgramada.Kind == DateTimeKind.Unspecified
             ? DateTime.SpecifyKind(fechaProgramada, DateTimeKind.Utc)
             : fechaProgramada.ToUniversalTime();
 
-        if (fechaUtc < ahoraUtc.AddMinutes(-1))
-            throw new ArgumentException("La fecha programada no puede estar en el pasado.");
+        var minimoUtc = ahoraUtc.AddHours(horasAnticipacionMinima).AddMinutes(-1);
+        if (fechaUtc < minimoUtc)
+            throw new ArgumentException($"La fecha programada debe tener al menos {horasAnticipacionMinima} hora(s) de anticipación.");
+
+        var maximoUtc = ahoraUtc.AddDays(maximoDiasProgramacion).AddMinutes(5);
+        if (fechaUtc > maximoUtc)
+            throw new ArgumentException($"La fecha programada no puede superar los {maximoDiasProgramacion} días a partir de hoy.");
 
         return fechaUtc;
     }
 
     private static List<DateTime> ConstruirYValidarFechasRecurrenciaUtc(
         DateTime fechaPrincipal,
-        List<DateTime>? fechasAdicionales)
+        List<DateTime>? fechasAdicionales,
+        int horasAnticipacionMinima,
+        int maximoDiasProgramacion,
+        int maximoDiasRecurrencia)
     {
-        var lista = new List<DateTime> { NormalizarYValidarFechaProgramadaUtc(fechaPrincipal) };
+        var lista = new List<DateTime>
+        {
+            NormalizarYValidarFechaProgramadaUtc(fechaPrincipal, horasAnticipacionMinima, maximoDiasProgramacion)
+        };
 
         if (fechasAdicionales != null && fechasAdicionales.Count > 0)
         {
             foreach (var fecha in fechasAdicionales)
-                lista.Add(NormalizarYValidarFechaProgramadaUtc(fecha));
+            {
+                lista.Add(NormalizarYValidarFechaProgramadaUtc(fecha, horasAnticipacionMinima, maximoDiasProgramacion));
+            }
         }
 
         var ordenadas = lista.OrderBy(f => f).ToList();
 
-        // Evita duplicados exactos en la serie recurrente
         if (ordenadas.Distinct().Count() != ordenadas.Count)
             throw new ArgumentException("No se permiten fechas repetidas dentro de una solicitud recurrente.");
 
-        // Regla operativa MVP: recurrencia hasta máximo 2 semanas (14 días) entre primera y última sesión
         if (ordenadas.Count > 1)
         {
             var span = ordenadas[^1] - ordenadas[0];
-            if (span > TimeSpan.FromDays(MaximoDiasRecurrencia))
-                throw new ArgumentException($"La recurrencia no puede superar un máximo de {MaximoDiasRecurrencia} días (2 semanas).");
+            if (span > TimeSpan.FromDays(maximoDiasRecurrencia))
+                throw new ArgumentException($"La recurrencia no puede superar un máximo de {maximoDiasRecurrencia} días.");
         }
 
         return ordenadas;
@@ -328,7 +382,8 @@ public class CitaService
 
     private static List<(int CampoActividadId, string Valor, bool EsDatoSensible)> ValidarYConstruirRespuestas(
         List<CampoActividad> camposActivos,
-        List<RespuestaCampoInputDto>? respuestasRecibidas)
+        List<RespuestaCampoInputDto>? respuestasRecibidas,
+        int maximoLongitudTextoCampo)
     {
         var recibidas = respuestasRecibidas ?? [];
         var mapaCampos = camposActivos.ToDictionary(c => c.Id);
@@ -356,17 +411,17 @@ public class CitaService
             if (string.IsNullOrWhiteSpace(valor))
                 continue;
 
-            ValidarTipoValorCampo(campo, valor);
+            ValidarTipoValorCampo(campo, valor, maximoLongitudTextoCampo);
             resultado.Add((campo.Id, valor, campo.EsDatoSensible));
         }
 
         return resultado;
     }
 
-    private static void ValidarTipoValorCampo(CampoActividad campo, string valor)
+    private static void ValidarTipoValorCampo(CampoActividad campo, string valor, int maximoLongitudTextoCampo)
     {
-        if (valor.Length > MaximoLongitudTextoCampo)
-            throw new ArgumentException($"El campo '{campo.Etiqueta}' excede la longitud máxima permitida.");
+        if (valor.Length > maximoLongitudTextoCampo)
+            throw new ArgumentException($"El campo '{campo.Etiqueta}' excede la longitud máxima permitida ({maximoLongitudTextoCampo} caracteres).");
 
         switch (campo.TipoDato.ToUpperInvariant())
         {

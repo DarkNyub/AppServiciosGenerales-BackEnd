@@ -226,6 +226,9 @@ namespace API.Migrations
                     b.Property<bool>("EsPorApi")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("ImagenUrl")
+                        .HasColumnType("text");
+
                     b.Property<string>("MonedaPorDefecto")
                         .IsRequired()
                         .HasColumnType("text");
@@ -253,6 +256,9 @@ namespace API.Migrations
 
                     b.Property<bool>("Activo")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("ImagenUrl")
+                        .HasColumnType("text");
 
                     b.Property<string>("Nombre")
                         .IsRequired()
@@ -300,6 +306,44 @@ namespace API.Migrations
                         .IsUnique();
 
                     b.ToTable("Paises");
+                });
+
+            modelBuilder.Entity("API.Features.Catalogos.ParametroSistema", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Clave")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("EsPublico")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("TipoDato")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Valor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Clave")
+                        .IsUnique();
+
+                    b.ToTable("ParametrosSistema");
                 });
 
             modelBuilder.Entity("API.Features.Catalogos.TarifaActividadCiudad", b =>

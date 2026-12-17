@@ -9,14 +9,14 @@ namespace API.Data;
 /// Contexto EF Core Code-First contra PostgreSQL en Neon.
 /// </summary>
 /// <remarks>
-/// Flujo: Persistencia transaccional y catálogos dinámicos del Backend Central.
-/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas, formularios y correo).
+/// Flujo: Persistencia transaccional, catálogos dinámicos y parámetros operativos del Backend Central.
+/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas, formularios, parámetros y correo).
 /// </remarks>
 public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
-    // Catálogos Geográficos y Operativos
+    // Catálogos Geográficos, Operativos y Parámetros del Sistema
     public DbSet<Pais> Paises => Set<Pais>();
     public DbSet<Departamento> Departamentos => Set<Departamento>();
     public DbSet<Ciudad> Ciudades => Set<Ciudad>();
@@ -26,6 +26,7 @@ public class AppDbContext : DbContext
     public DbSet<TarifaActividadCiudad> TarifasActividadCiudad => Set<TarifaActividadCiudad>();
     public DbSet<CampoActividad> CamposActividad => Set<CampoActividad>();
     public DbSet<MedioPago> MediosPago => Set<MedioPago>();
+    public DbSet<ParametroSistema> ParametrosSistema => Set<ParametroSistema>();
 
     // Usuarios
     public DbSet<Usuario> Usuarios => Set<Usuario>();
@@ -44,6 +45,11 @@ public class AppDbContext : DbContext
         // Unicidad de correo electrónico en Usuarios (evita duplicados por concurrencia)
         modelBuilder.Entity<Usuario>()
             .HasIndex(u => u.Email)
+            .IsUnique();
+
+        // Clave única para parámetros operativos y de UI del sistema
+        modelBuilder.Entity<ParametroSistema>()
+            .HasIndex(p => p.Clave)
             .IsUnique();
 
         // Claves naturales geográficas compatibles con ISO y DIVIPOLA (DANE)

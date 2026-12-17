@@ -5,11 +5,11 @@ using Microsoft.EntityFrameworkCore;
 namespace API.Features.Catalogos;
 
 /// <summary>
-/// Gestiona la persistencia y consulta de catálogos dinámicos activos en PostgreSQL.
+/// Gestiona la persistencia y consulta de catálogos dinámicos y parámetros del sistema en PostgreSQL.
 /// </summary>
 /// <remarks>
-/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Campos dinámicos, Ciudades, Tarifas, Transporte y Medios de Pago).
-/// Reglas: Filtra registros activos desde BD bajo principio OCP multi-vertical y multi-ciudad.
+/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Campos dinámicos, Ciudades, Tarifas, Parámetros, Transporte y Medios de Pago).
+/// Reglas: Filtra registros activos desde BD bajo principio OCP (cero hardcode).
 /// </remarks>
 public class CatalogoRepository
 {
@@ -48,6 +48,28 @@ public class CatalogoRepository
     public async Task<TarifaActividadCiudad?> ObtenerTarifaAsync(int actividadId, int ciudadId) =>
         await _context.TarifasActividadCiudad
             .FirstOrDefaultAsync(t => t.ActividadId == actividadId && t.CiudadId == ciudadId);
+
+    // --- PARÁMETROS DEL SISTEMA (CERO HARDCODE) ---
+    public async Task<List<ParametroSistema>> ObtenerParametrosPublicosAsync() =>
+        await _context.ParametrosSistema
+            .AsNoTracking()
+            .Where(p => p.Activo && p.EsPublico)
+            .OrderBy(p => p.Clave)
+            .ToListAsync();
+
+    public async Task<ParametroSistema?> ObtenerParametroPorClaveAsync(string clave) =>
+        await _context.ParametrosSistema
+            .FirstOrDefaultAsync(p => p.Clave == clave);
+
+    public async Task GuardarParametroAsync(ParametroSistema parametro, bool esNuevo)
+    {
+        if (esNuevo)
+            _context.ParametrosSistema.Add(parametro);
+        else
+            _context.ParametrosSistema.Update(parametro);
+
+        await _context.SaveChangesAsync();
+    }
 
     // --- CAMPOS CONFIGURABLES POR ACTIVIDAD (OCP / LEY 1581) ---
     public async Task<List<CampoActividad>> ObtenerCamposPorActividadAsync(int actividadId, EtapaFormulario? etapa = null)

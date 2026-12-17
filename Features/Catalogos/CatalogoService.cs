@@ -1,20 +1,26 @@
+using System.Globalization;
 using System.Text.Json;
 using API.Shared.Enums;
 
 namespace API.Features.Catalogos;
 
 /// <summary>
-/// Orquesta la creación y administración de catálogos dinámicos, tarifas y campos de formulario.
+/// Orquesta la creación y administración de catálogos dinámicos, tarifas, campos y parámetros del sistema.
 /// </summary>
 /// <remarks>
-/// Flujo: Administración de catálogos (OCP).
-/// Reglas: Valida integridad de RecargosJson/OpcionesJson y habilita nuevos verticales o formularios sin recompilar.
+/// Flujo: Administración de catálogos y reglas operativas (OCP / Cero Hardcode).
+/// Reglas: Valida integridad de tipos y JSON antes de persistir para permitir cambios en caliente sin recompilar.
 /// </remarks>
 public class CatalogoService
 {
-    private static readonly HashSet<string> TiposDatoPermitidos = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> TiposDatoCampoPermitidos = new(StringComparer.OrdinalIgnoreCase)
     {
         "TEXTO", "NUMERO", "BOOLEANO", "SELECCION", "FECHA"
+    };
+
+    private static readonly HashSet<string> TiposDatoParametroPermitidos = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ENTERO", "DECIMAL", "TEXTO", "BOOLEANO", "JSON"
     };
 
     private readonly CatalogoRepository _repository;
@@ -53,7 +59,12 @@ public class CatalogoService
 
     public async Task<MedioTransporte> CrearMedioTransporteAsync(CrearMedioTransporteDto dto)
     {
-        var medio = new MedioTransporte { Nombre = dto.Nombre.Trim(), Activo = true };
+        var medio = new MedioTransporte
+        {
+            Nombre = dto.Nombre.Trim(),
+            ImagenUrl = string.IsNullOrWhiteSpace(dto.ImagenUrl) ? null : dto.ImagenUrl.Trim(),
+            Activo = true
+        };
         await _repository.CrearMedioTransporteAsync(medio);
         return medio;
     }
@@ -111,6 +122,54 @@ public class CatalogoService
     }
 
     /// <summary>
+    /// Crea o actualiza un parámetro operativo o de UI en PostgreSQL validando su tipo de dato.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Configuración en caliente del ecosistema (Cero Hardcode).
+    /// Reglas: Normaliza la clave en MAYÚSCULAS y garantiza que Valor cumpla el formato de TipoDato.
+    /// </remarks>
+    public async Task<ParametroSistema> GuardarParametroSistemaAsync(GuardarParametroSistemaDto dto)
+    {
+        var clave = dto.Clave.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(clave))
+            throw new ArgumentException("La clave del parámetro es obligatoria.");
+
+        var valor = dto.Valor?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(valor))
+            throw new ArgumentException("El valor del parámetro es obligatorio.");
+
+        var tipoDato = dto.TipoDato.Trim().ToUpperInvariant();
+        if (!TiposDatoParametroPermitidos.Contains(tipoDato))
+            throw new ArgumentException("TipoDato inválido. Valores permitidos: ENTERO, DECIMAL, TEXTO, BOOLEANO, JSON.");
+
+        ValidarValorSegunTipo(tipoDato, valor);
+
+        var existente = await _repository.ObtenerParametroPorClaveAsync(clave);
+        if (existente == null)
+        {
+            var nuevo = new ParametroSistema
+            {
+                Clave = clave,
+                Valor = valor,
+                TipoDato = tipoDato,
+                EsPublico = dto.EsPublico,
+                Descripcion = dto.Descripcion.Trim(),
+                Activo = dto.Activo
+            };
+            await _repository.GuardarParametroAsync(nuevo, esNuevo: true);
+            return nuevo;
+        }
+
+        existente.Valor = valor;
+        existente.TipoDato = tipoDato;
+        existente.EsPublico = dto.EsPublico;
+        existente.Descripcion = dto.Descripcion.Trim();
+        existente.Activo = dto.Activo;
+        await _repository.GuardarParametroAsync(existente, esNuevo: false);
+        return existente;
+    }
+
+    /// <summary>
     /// Crea o actualiza un campo configurable de formulario para una Actividad activa.
     /// </summary>
     /// <remarks>
@@ -134,7 +193,7 @@ public class CatalogoService
             throw new ArgumentException("La etiqueta visible del campo es obligatoria.");
 
         var tipoDato = dto.TipoDato.Trim().ToUpperInvariant();
-        if (!TiposDatoPermitidos.Contains(tipoDato))
+        if (!TiposDatoCampoPermitidos.Contains(tipoDato))
             throw new ArgumentException("TipoDato inválido. Valores permitidos: TEXTO, NUMERO, BOOLEANO, SELECCION, FECHA.");
 
         string? opcionesJson = null;
@@ -198,6 +257,7 @@ public class CatalogoService
             TipoIntegracion = dto.TipoIntegracion.Trim(),
             AceptaMultiplesMonedas = dto.AceptaMultiplesMonedas,
             MonedaPorDefecto = dto.MonedaPorDefecto.Trim().ToUpperInvariant(),
+            ImagenUrl = string.IsNullOrWhiteSpace(dto.ImagenUrl) ? null : dto.ImagenUrl.Trim(),
             ConfiguracionJson = dto.ConfiguracionJson,
             Activo = true
         };
@@ -214,5 +274,38 @@ public class CatalogoService
         medioPago.Activo = activo;
         await _repository.ActualizarMedioPagoAsync(medioPago);
         return true;
+    }
+
+    private static void ValidarValorSegunTipo(string tipoDato, string valor)
+    {
+        switch (tipoDato)
+        {
+            case "ENTERO":
+                if (!int.TryParse(valor, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                    throw new ArgumentException("El valor debe ser un número entero válido.");
+                break;
+
+            case "DECIMAL":
+                if (!decimal.TryParse(valor, NumberStyles.Number, CultureInfo.InvariantCulture, out _))
+                    throw new ArgumentException("El valor debe ser un número decimal válido.");
+                break;
+
+            case "BOOLEANO":
+                if (!string.Equals(valor, "true", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(valor, "false", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("El valor debe ser 'true' o 'false'.");
+                break;
+
+            case "JSON":
+                try
+                {
+                    using var _ = JsonDocument.Parse(valor);
+                }
+                catch (JsonException)
+                {
+                    throw new ArgumentException("El valor no tiene un formato JSON válido.");
+                }
+                break;
+        }
     }
 }

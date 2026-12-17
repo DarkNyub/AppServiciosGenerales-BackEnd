@@ -109,4 +109,20 @@ public class CitaRepository
             .Include(o => o.OperadorActividades)
             .AsNoTracking()
             .FirstOrDefaultAsync(o => o.UsuarioId == usuarioId);
+
+    /// <summary>
+    /// Consulta en un solo viaje a PostgreSQL los parámetros operativos activos solicitados por clave.
+    /// </summary>
+    public async Task<Dictionary<string, string>> ObtenerParametrosActivosPorClavesAsync(IEnumerable<string> claves)
+    {
+        var clavesNormalizadas = claves
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct()
+            .ToList();
+
+        return await _context.ParametrosSistema
+            .AsNoTracking()
+            .Where(p => p.Activo && clavesNormalizadas.Contains(p.Clave))
+            .ToDictionaryAsync(p => p.Clave, p => p.Valor);
+    }
 }
