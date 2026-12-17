@@ -1,5 +1,6 @@
 using API.Features.Catalogos;
 using API.Features.Citas;
+using API.Features.Pagos;
 using API.Features.Usuarios;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,8 +10,8 @@ namespace API.Data;
 /// Contexto EF Core Code-First contra PostgreSQL en Neon.
 /// </summary>
 /// <remarks>
-/// Flujo: Persistencia transaccional, catálogos dinámicos y parámetros operativos del Backend Central.
-/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas, formularios, calificaciones, parámetros y correo).
+/// Flujo: Persistencia transaccional, catálogos dinámicos, pagos, cartera digital ACID y parámetros operativos.
+/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas de negocio e idempotencia.
 /// </remarks>
 public class AppDbContext : DbContext
 {
@@ -34,10 +35,12 @@ public class AppDbContext : DbContext
     public DbSet<Operador> Operadores => Set<Operador>();
     public DbSet<OperadorActividad> OperadorActividades => Set<OperadorActividad>();
 
-    // Transaccional
+    // Transaccional, Pagos y Cartera Digital (Ledger ACID)
     public DbSet<Cita> Citas => Set<Cita>();
     public DbSet<CitaRespuestaCampo> CitaRespuestasCampos => Set<CitaRespuestaCampo>();
     public DbSet<CitaCalificacion> CitaCalificaciones => Set<CitaCalificacion>();
+    public DbSet<PagoCita> PagosCitas => Set<PagoCita>();
+    public DbSet<MovimientoCartera> MovimientosCartera => Set<MovimientoCartera>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -95,6 +98,19 @@ public class AppDbContext : DbContext
             .HasOne(c => c.EvaluadoUsuario)
             .WithMany()
             .HasForeignKey(c => c.EvaluadoUsuarioId);
+
+        // Idempotencia estricta en Pagos y Ledger de Cartera Digital
+        modelBuilder.Entity<PagoCita>()
+            .HasIndex(p => p.IdempotencyKey)
+            .IsUnique();
+
+        modelBuilder.Entity<PagoCita>()
+            .HasIndex(p => p.ReferenciaExterna)
+            .IsUnique();
+
+        modelBuilder.Entity<MovimientoCartera>()
+            .HasIndex(m => m.ReferenciaIdempotencia)
+            .IsUnique();
 
         // Índice para localizar rápidamente sesiones hermanas en cancelaciones recurrentes
         modelBuilder.Entity<Cita>()

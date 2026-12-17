@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using API.Features.Catalogos;
+using API.Features.Pagos;
 using API.Features.Usuarios;
 using API.Shared.Enums;
 
@@ -9,7 +10,7 @@ namespace API.Features.Citas;
 /// Entidad transaccional central que representa un servicio solicitado (genérica multi-vertical OCP).
 /// </summary>
 /// <remarks>
-/// Flujo: Ciclo de vida completo del servicio desde solicitud hasta llegada, cierre, penalización/reembolso y calificación.
+/// Flujo: Ciclo de vida completo del servicio desde solicitud y cobro anticipado hasta llegada, cierre, liquidación y calificación.
 /// Reglas: Desglose JSONB == PrecioTotal (COP), timestamps UTC de servidor, recurrencia cita por cita y trazabilidad Ley 1581.
 /// </remarks>
 public class Cita
@@ -36,6 +37,13 @@ public class Cita
 
     public EstadoCita Estado { get; set; } = EstadoCita.Pendiente;
 
+    // --- ESTADO DE COBRO ANTICIPADO (100 % SERVIDOR / MERCADOPAGO) ---
+    /// <summary>Indica si el cobro del 100 % del servicio ya fue confirmado por la pasarela.</summary>
+    public bool PagoConfirmado { get; set; } = false;
+
+    /// <summary>Timestamp UTC en que el servidor verificó la aprobación del pago.</summary>
+    public DateTime? FechaPagoConfirmadoUtc { get; set; }
+
     // --- LLEGADA, VENTANA DE CONFIRMACIÓN UTC Y AUDITORÍA OPERATIVA ---
     /// <summary>Timestamp UTC generado en servidor cuando el operador reporta llegada al destino.</summary>
     public DateTime? FechaLlegadaOperadorUtc { get; set; }
@@ -58,7 +66,7 @@ public class Cita
     /// <summary>Monto retenido en COP según PORCENTAJE_PENALIZACION_CANCELACION si vence la ventana de confirmación.</summary>
     public int MontoPenalizacion { get; set; } = 0;
 
-    /// <summary>Saldo en COP pendiente o programado para reembolso vía pasarela (Fase 4).</summary>
+    /// <summary>Saldo en COP pendiente o programado para reembolso vía pasarela.</summary>
     public int MontoReembolso { get; set; } = 0;
 
     // --- RECURRENCIA CITA POR CITA (MÁX. 2 SEMANAS) ---
@@ -93,7 +101,8 @@ public class Cita
     /// </summary>
     public int PrecioTotal { get; set; }
 
-    // --- RESPUESTAS DE FORMULARIOS DINÁMICOS Y FEEDBACK BIDIRECCIONAL ---
+    // --- RESPUESTAS DE FORMULARIOS DINÁMICOS, CALIFICACIONES Y PAGOS ---
     public ICollection<CitaRespuestaCampo> RespuestasCampos { get; set; } = new List<CitaRespuestaCampo>();
     public ICollection<CitaCalificacion> Calificaciones { get; set; } = new List<CitaCalificacion>();
+    public ICollection<PagoCita> Pagos { get; set; } = new List<PagoCita>();
 }

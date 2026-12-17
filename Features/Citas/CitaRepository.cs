@@ -25,6 +25,12 @@ public class CitaRepository
     public async Task<Cita?> ObtenerPorIdAsync(int id) =>
         await _context.Citas.FindAsync(id);
 
+    public async Task<Cita?> ObtenerConMonedaPorIdAsync(int id) =>
+        await _context.Citas
+            .Include(c => c.Ciudad)
+                .ThenInclude(ci => ci!.Pais)
+            .FirstOrDefaultAsync(c => c.Id == id);
+
     public async Task<Cita?> ObtenerConActividadPorIdAsync(int id) =>
         await _context.Citas
             .Include(c => c.Actividad)
@@ -75,7 +81,8 @@ public class CitaRepository
     public async Task<List<Cita>> ObtenerCitasPendientesElegiblesAsync(
         int ciudadId,
         List<int> actividadIds,
-        bool permiteEquipoPesado) =>
+        bool permiteEquipoPesado,
+        bool soloPagadas) =>
         await _context.Citas
             .Include(c => c.Actividad)
             .Include(c => c.Ciudad)
@@ -86,7 +93,8 @@ public class CitaRepository
                 c.OperadorId == null &&
                 c.CiudadId == ciudadId &&
                 actividadIds.Contains(c.ActividadId) &&
-                (!c.Actividad.RequiereEquipo || permiteEquipoPesado))
+                (!c.Actividad.RequiereEquipo || permiteEquipoPesado) &&
+                (!soloPagadas || c.PagoConfirmado))
             .OrderBy(c => c.FechaProgramada)
             .ToListAsync();
 

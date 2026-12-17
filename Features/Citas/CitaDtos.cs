@@ -89,7 +89,7 @@ public record CitaDisponibleDto(
 );
 
 /// <summary>
-/// Resumen operativo completo de una Cita para bandejas, seguimiento en vivo y ventana de confirmación UTC.
+/// Resumen operativo completo de una Cita para bandejas, seguimiento en vivo, pago y ventana de confirmación UTC.
 /// </summary>
 /// <remarks>
 /// Flujo: GET /api/Citas/mis-citas y GET /api/Citas/{id}.
@@ -125,7 +125,9 @@ public record CitaResumenDto(
     string? MotivoCancelacion,
     int MontoPenalizacion,
     int MontoReembolso,
-    bool YaCalificadaPorUsuario
+    bool YaCalificadaPorUsuario,
+    bool PagoConfirmado,
+    DateTime? FechaPagoConfirmadoUtc
 );
 
 /// <summary>

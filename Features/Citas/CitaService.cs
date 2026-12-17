@@ -1,16 +1,17 @@
 using System.Globalization;
 using System.Text.Json;
 using API.Features.Catalogos;
+using API.Features.Pagos;
 using API.Shared.Enums;
 
 namespace API.Features.Citas;
 
 /// <summary>
-/// Orquesta el ciclo de vida completo de una Cita: cotización, solicitud, matching atómico, llegada con ventana UTC, cierre dinámico y calificación bidireccional.
+/// Orquesta el ciclo de vida completo de una Cita: cotización, solicitud, matching atómico, llegada UTC, cierre con abono a cartera y calificación.
 /// </summary>
 /// <remarks>
-/// Flujo: Operación central entre App Cliente y App Prestador.
-/// Reglas: Cero hardcode (umbrales en ParametrosSistema), timestamps UTC de servidor sin timers en memoria, JSON == PrecioTotal y aislamiento Ley 1581.
+/// Flujo: Operación central entre App Cliente, App Prestador y módulo de Pagos/Cartera.
+/// Reglas: Cero hardcode (umbrales en ParametrosSistema), timestamps UTC sin timers en memoria, abono ACID idempotente y Ley 1581.
 /// </remarks>
 public class CitaService
 {
@@ -20,6 +21,7 @@ public class CitaService
     private const string ClaveMaximoLongitudTextoCampo = "MAXIMO_LONGITUD_TEXTO_CAMPO";
     private const string ClaveVentanaConfirmacionMinutos = "VENTANA_CONFIRMACION_MINUTOS";
     private const string ClavePorcentajePenalizacion = "PORCENTAJE_PENALIZACION_CANCELACION";
+    private const string ClaveExigirPagoParaMatching = "EXIGIR_PAGO_PARA_MATCHING";
 
     private static readonly JsonSerializerOptions OpcionesJson = new()
     {
@@ -28,10 +30,12 @@ public class CitaService
     };
 
     private readonly CitaRepository _repository;
+    private readonly PagoService _pagoService;
 
-    public CitaService(CitaRepository repository)
+    public CitaService(CitaRepository repository, PagoService pagoService)
     {
         _repository = repository;
+        _pagoService = pagoService;
     }
 
     /// <summary>
@@ -142,6 +146,7 @@ public class CitaService
                 FechaSolicitud = ahoraUtc,
                 FechaProgramada = fechaSesionUtc,
                 Estado = EstadoCita.Pendiente,
+                PagoConfirmado = false,
                 GrupoRecurrenciaId = grupoRecurrenciaId,
                 IndiceRecurrencia = grupoRecurrenciaId.HasValue ? i + 1 : null,
                 FechaAceptacionLey1581Utc = fechaAceptacionLey1581Utc,
@@ -169,7 +174,7 @@ public class CitaService
     }
 
     /// <summary>
-    /// Lista las Citas pendientes elegibles para el operador autenticado según KYC, ciudad, actividades, movilidad y radio GPS.
+    /// Lista las Citas pendientes elegibles para el operador autenticado según KYC, ciudad, actividades, movilidad, pago y radio GPS.
     /// </summary>
     public async Task<List<CitaDisponibleDto>> ObtenerCitasDisponiblesOperadorAsync(int usuarioId)
     {
@@ -195,10 +200,13 @@ public class CitaService
         if (actividadIds.Count == 0)
             return [];
 
+        bool exigirPago = await ObtenerExigirPagoParaMatchingAsync();
+
         var candidatas = await _repository.ObtenerCitasPendientesElegiblesAsync(
             operador.CiudadId.Value,
             actividadIds,
-            operador.MedioTransporte.PermiteEquipoPesado
+            operador.MedioTransporte.PermiteEquipoPesado,
+            soloPagadas: exigirPago
         );
 
         var resultado = new List<CitaDisponibleDto>();
@@ -265,7 +273,6 @@ public class CitaService
             throw new UnauthorizedAccessException("Rol no autorizado para consultar mis citas.");
         }
 
-        // Evaluación perezosa de ventanas UTC vencidas (compatible con Azure App Service Free Tier)
         var ahoraUtc = DateTime.UtcNow;
         var citasVencidas = citas
             .Where(c => c.Estado == EstadoCita.EnSitio &&
@@ -382,7 +389,7 @@ public class CitaService
     }
 
     /// <summary>
-    /// Cancela una cita puntual del cliente o también las citas subsecuentes del mismo grupo recurrente.
+    /// Cancela una cita puntual o subsecuentes del cliente y dispara reembolso idempotente si ya estaba pagada.
     /// </summary>
     public async Task<List<int>> CancelarCitaClienteAsync(int citaId, int usuarioId, bool cancelarSubsecuentes)
     {
@@ -417,6 +424,12 @@ public class CitaService
             }
 
             await _repository.GuardarCambiosAsync();
+
+            foreach (var item in citasGrupo.Where(c => c.PagoConfirmado && c.MontoReembolso > 0))
+            {
+                await IntentarReembolsoAutomaticoSeguroAsync(item.Id, item.MontoReembolso);
+            }
+
             return citasGrupo.Select(c => c.Id).ToList();
         }
 
@@ -425,6 +438,10 @@ public class CitaService
         cita.MontoPenalizacion = 0;
         cita.MontoReembolso = cita.PrecioTotal;
         await _repository.ActualizarAsync(cita);
+
+        if (cita.PagoConfirmado && cita.MontoReembolso > 0)
+            await IntentarReembolsoAutomaticoSeguroAsync(cita.Id, cita.MontoReembolso);
+
         return [cita.Id];
     }
 
@@ -449,6 +466,9 @@ public class CitaService
 
         if (cita.Estado != EstadoCita.Pendiente || cita.OperadorId != null)
             throw new InvalidOperationException("Esta cita ya no está disponible.");
+
+        if (await ObtenerExigirPagoParaMatchingAsync() && !cita.PagoConfirmado)
+            throw new InvalidOperationException("Esta cita aún no cuenta con el pago anticipado confirmado.");
 
         if (cita.CiudadId.HasValue && operador.CiudadId != cita.CiudadId)
             throw new InvalidOperationException("Esta cita corresponde a una ciudad distinta a tu zona de operación.");
@@ -492,10 +512,6 @@ public class CitaService
     /// <summary>
     /// Registra la llegada del operador al destino sellando timestamps UTC y abriendo la ventana parametrizada de confirmación.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Reporte de llegada desde App Prestador.
-    /// Reglas: Lee VENTANA_CONFIRMACION_MINUTOS de ParametrosSistema; persiste FechaLimiteConfirmacionUtc en BD para evitar timers en memoria.
-    /// </remarks>
     public async Task<RespuestaLlegadaDto> ReportarLlegadaOperadorAsync(int citaId, int usuarioId)
     {
         var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
@@ -536,10 +552,6 @@ public class CitaService
     /// <summary>
     /// Confirma la llegada del operador por parte del cliente o aplica cancelación automática con penalización si venció la ventana UTC.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Botón "Confirmar llegada" en App Cliente.
-    /// Reglas: Si DateTime.UtcNow supera FechaLimiteConfirmacionUtc, cancela con retención PORCENTAJE_PENALIZACION_CANCELACION y bandera de discrepancia.
-    /// </remarks>
     public async Task<string> ConfirmarLlegadaClienteAsync(int citaId, int usuarioId)
     {
         var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
@@ -575,26 +587,21 @@ public class CitaService
     }
 
     /// <summary>
-    /// Finaliza una Cita en curso validando y persistiendo los campos dinámicos configurados para la etapa Cierre.
+    /// Finaliza una Cita en curso, persiste respuestas de cierre y registra el abono neto idempotente en la cartera del operador.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Cierre de prestación desde App Prestador.
-    /// Reglas: Exige EstadoCita.EnCurso (confirmada por el cliente), valida respuestas etapa Cierre contra BD y sella FechaFinalizacionUtc.
-    /// </remarks>
     public async Task FinalizarCitaAsync(int citaId, int usuarioId, FinalizarCitaDto? dto = null)
     {
         var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
         if (operador == null)
             throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
 
-        var cita = await _repository.ObtenerPorIdAsync(citaId);
+        var cita = await _repository.ObtenerConMonedaPorIdAsync(citaId);
         if (cita == null)
             throw new KeyNotFoundException("Cita no encontrada.");
 
         if (cita.OperadorId != operador.Id)
             throw new UnauthorizedAccessException("No tienes permiso para finalizar un servicio asignado a otro operador.");
 
-        // Si el cliente nunca confirmó y la ventana ya venció, reconciliar antes de responder
         if (cita.Estado == EstadoCita.EnSitio &&
             cita.FechaLimiteConfirmacionUtc.HasValue &&
             DateTime.UtcNow > cita.FechaLimiteConfirmacionUtc.Value)
@@ -635,15 +642,15 @@ public class CitaService
         cita.FechaFinalizacionUtc = ahoraUtc;
 
         await _repository.FinalizarConRespuestasAsync(cita, respuestasCierre);
+
+        // Liquidación automática e idempotente en el ledger ACID de la cartera digital del prestador
+        string moneda = string.IsNullOrWhiteSpace(cita.Ciudad?.Pais?.Moneda) ? "COP" : cita.Ciudad.Pais.Moneda;
+        await _pagoService.AbonarServicioFinalizadoAsync(cita.Id, operador.Id, cita.PrecioTotal, moneda);
     }
 
     /// <summary>
     /// Registra la calificación y comentario bidireccional (Cliente <-> Operador) sobre una Cita finalizada.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Feedback posterior al cierre del servicio.
-    /// Reglas: Solo titulares de la cita finalizada, puntaje 1..5, sin duplicados por autor y longitud gobernada por BD.
-    /// </remarks>
     public async Task<CitaCalificacion> CalificarCitaAsync(
         int citaId,
         int usuarioId,
@@ -714,6 +721,15 @@ public class CitaService
         return calificacion;
     }
 
+    private async Task<bool> ObtenerExigirPagoParaMatchingAsync()
+    {
+        var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClaveExigirPagoParaMatching]);
+        if (!parametros.TryGetValue(ClaveExigirPagoParaMatching, out var raw))
+            return false;
+
+        return string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<int> ObtenerPorcentajePenalizacionAsync()
     {
         var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClavePorcentajePenalizacion]);
@@ -731,13 +747,29 @@ public class CitaService
         );
         int reembolso = cita.PrecioTotal - penalizacion;
 
-        await _repository.ExpirarConfirmacionLlegadaAtomicamenteAsync(cita.Id, penalizacion, reembolso);
+        int filasAfectadas = await _repository.ExpirarConfirmacionLlegadaAtomicamenteAsync(cita.Id, penalizacion, reembolso);
 
         cita.Estado = EstadoCita.Cancelada;
         cita.MotivoCancelacion = "NO_CONFIRMACION_LLEGADA";
         cita.TieneDiscrepanciaHorario = true;
         cita.MontoPenalizacion = penalizacion;
         cita.MontoReembolso = reembolso;
+
+        // Solo el request que ganó la expiración atómica intenta el reembolso parcial del 90 %
+        if (filasAfectadas > 0 && cita.PagoConfirmado && reembolso > 0)
+            await IntentarReembolsoAutomaticoSeguroAsync(cita.Id, reembolso);
+    }
+
+    private async Task IntentarReembolsoAutomaticoSeguroAsync(int citaId, int montoReembolso)
+    {
+        try
+        {
+            await _pagoService.ProcesarReembolsoSiAplicaAsync(citaId, montoReembolso);
+        }
+        catch
+        {
+            // Si la pasarela externa falla temporalmente, Citas.MontoReembolso queda persistido para reconciliación administrativa
+        }
     }
 
     private static CitaResumenDto MapearResumen(Cita cita, int usuarioActualId) => new(
@@ -770,7 +802,9 @@ public class CitaService
         MotivoCancelacion: cita.MotivoCancelacion,
         MontoPenalizacion: cita.MontoPenalizacion,
         MontoReembolso: cita.MontoReembolso,
-        YaCalificadaPorUsuario: cita.Calificaciones.Any(c => c.AutorUsuarioId == usuarioActualId)
+        YaCalificadaPorUsuario: cita.Calificaciones.Any(c => c.AutorUsuarioId == usuarioActualId),
+        PagoConfirmado: cita.PagoConfirmado,
+        FechaPagoConfirmadoUtc: cita.FechaPagoConfirmadoUtc
     );
 
     private static double CalcularDistanciaKm(double lat1, double lon1, double lat2, double lon2)

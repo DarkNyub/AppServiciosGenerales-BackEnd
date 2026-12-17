@@ -36,6 +36,14 @@ try
     builder.Services.AddScoped<API.Features.Citas.CitaService>();
 
 
+    builder.Services.AddHttpClient("MercadoPago", client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(15);
+    });
+    builder.Services.AddScoped<API.Features.Pagos.PagoRepository>();
+    builder.Services.AddScoped<API.Features.Pagos.PagoService>();
+
+
     // =======================================
     // JWT Authentication (validación estricta)
     // =======================================

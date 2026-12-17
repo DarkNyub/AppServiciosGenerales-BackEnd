@@ -422,6 +422,9 @@ namespace API.Migrations
                     b.Property<DateTime?>("FechaLlegadaOperadorUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("FechaPagoConfirmadoUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("FechaProgramada")
                         .HasColumnType("timestamp with time zone");
 
@@ -460,6 +463,9 @@ namespace API.Migrations
 
                     b.Property<int?>("OperadorId")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("PagoConfirmado")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("PrecioServicio")
                         .IsRequired()
@@ -561,6 +567,131 @@ namespace API.Migrations
                         .IsUnique();
 
                     b.ToTable("CitaRespuestasCampos");
+                });
+
+            modelBuilder.Entity("API.Features.Pagos.MovimientoCartera", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("CitaId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ComisionPlataforma")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("FechaRegistroUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Moneda")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("MontoBruto")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MontoNeto")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OperadorId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PorcentajeComisionAplicado")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReferenciaIdempotencia")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("TipoMovimiento")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CitaId");
+
+                    b.HasIndex("OperadorId");
+
+                    b.HasIndex("ReferenciaIdempotencia")
+                        .IsUnique();
+
+                    b.ToTable("MovimientosCartera");
+                });
+
+            modelBuilder.Entity("API.Features.Pagos.PagoCita", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CitaId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("FechaConfirmacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaCreacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaReembolsoUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Moneda")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Monto")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MontoReembolsado")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PayloadAuditoriaJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("PreferenciaId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Proveedor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReferenciaExterna")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReferenciaReembolsoExterna")
+                        .HasColumnType("text");
+
+                    b.Property<string>("UrlCheckout")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CitaId");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("ReferenciaExterna")
+                        .IsUnique();
+
+                    b.ToTable("PagosCitas");
                 });
 
             modelBuilder.Entity("API.Features.Usuarios.Cliente", b =>
@@ -871,6 +1002,35 @@ namespace API.Migrations
                     b.Navigation("Cita");
                 });
 
+            modelBuilder.Entity("API.Features.Pagos.MovimientoCartera", b =>
+                {
+                    b.HasOne("API.Features.Citas.Cita", "Cita")
+                        .WithMany()
+                        .HasForeignKey("CitaId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("API.Features.Usuarios.Operador", "Operador")
+                        .WithMany()
+                        .HasForeignKey("OperadorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Cita");
+
+                    b.Navigation("Operador");
+                });
+
+            modelBuilder.Entity("API.Features.Pagos.PagoCita", b =>
+                {
+                    b.HasOne("API.Features.Citas.Cita", "Cita")
+                        .WithMany("Pagos")
+                        .HasForeignKey("CitaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Cita");
+                });
+
             modelBuilder.Entity("API.Features.Usuarios.Cliente", b =>
                 {
                     b.HasOne("API.Features.Usuarios.Usuario", "Usuario")
@@ -968,6 +1128,8 @@ namespace API.Migrations
             modelBuilder.Entity("API.Features.Citas.Cita", b =>
                 {
                     b.Navigation("Calificaciones");
+
+                    b.Navigation("Pagos");
 
                     b.Navigation("RespuestasCampos");
                 });
