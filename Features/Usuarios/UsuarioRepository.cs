@@ -4,11 +4,11 @@ using Microsoft.EntityFrameworkCore;
 namespace API.Features.Usuarios;
 
 /// <summary>
-/// Repositorio de persistencia y validaciones referenciales para Clientes y Operadores.
+/// Repositorio de persistencia, validaciones referenciales y gestión de estado operativo para Clientes y Operadores.
 /// </summary>
 /// <remarks>
-/// Flujo: Registro de usuarios y verificación de catálogos asociados en PostgreSQL.
-/// Reglas: Garantiza unicidad de correo y existencia activa de catálogos antes de insertar.
+/// Flujo: Registro de usuarios, consulta de perfil KYC y actualización de disponibilidad/GPS en PostgreSQL.
+/// Reglas: Garantiza unicidad de correo, existencia activa de catálogos y consulta de parámetros desde BD.
 /// </remarks>
 public class UsuarioRepository
 {
@@ -43,6 +43,41 @@ public class UsuarioRepository
             .Select(c => c.Id)
             .ToListAsync();
 
+    /// <summary>
+    /// Consulta en un solo viaje a PostgreSQL los parámetros operativos activos solicitados por clave.
+    /// </summary>
+    public async Task<Dictionary<string, string>> ObtenerParametrosActivosPorClavesAsync(IEnumerable<string> claves)
+    {
+        var clavesNormalizadas = claves
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct()
+            .ToList();
+
+        return await _context.ParametrosSistema
+            .AsNoTracking()
+            .Where(p => p.Activo && clavesNormalizadas.Contains(p.Clave))
+            .ToDictionaryAsync(p => p.Clave, p => p.Valor);
+    }
+
+    public async Task<Operador?> ObtenerOperadorCompletoPorUsuarioIdAsync(int usuarioId) =>
+        await _context.Operadores
+            .Include(o => o.Usuario)
+            .Include(o => o.Ciudad)
+            .Include(o => o.MedioTransporte)
+            .Include(o => o.MedioPago)
+            .Include(o => o.OperadorActividades)
+                .ThenInclude(oa => oa.Actividad)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(o => o.UsuarioId == usuarioId);
+
+    public async Task<Operador?> ObtenerOperadorPorUsuarioIdAsync(int usuarioId) =>
+        await _context.Operadores
+            .FirstOrDefaultAsync(o => o.UsuarioId == usuarioId);
+
+    public async Task<Operador?> ObtenerOperadorPorIdAsync(int operadorId) =>
+        await _context.Operadores
+            .FirstOrDefaultAsync(o => o.Id == operadorId);
+
     public async Task CrearClienteAsync(Cliente cliente)
     {
         _context.Clientes.Add(cliente);
@@ -52,6 +87,12 @@ public class UsuarioRepository
     public async Task CrearOperadorAsync(Operador operador)
     {
         _context.Operadores.Add(operador);
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task ActualizarOperadorAsync(Operador operador)
+    {
+        _context.Operadores.Update(operador);
         await _context.SaveChangesAsync();
     }
 }

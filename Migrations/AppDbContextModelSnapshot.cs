@@ -264,6 +264,9 @@ namespace API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("PermiteEquipoPesado")
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.ToTable("MediosTransporte");
@@ -546,6 +549,12 @@ namespace API.Migrations
                     b.Property<string>("KycProveedorReferencia")
                         .HasColumnType("text");
 
+                    b.Property<double?>("LatitudActual")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("LongitudActual")
+                        .HasColumnType("double precision");
+
                     b.Property<int?>("MedioPagoId")
                         .HasColumnType("integer");
 
@@ -555,6 +564,12 @@ namespace API.Migrations
                     b.Property<string>("NumeroCuentaPago")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int>("RadioCoberturaKm")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UltimaUbicacionUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("UsuarioId")
                         .HasColumnType("integer");

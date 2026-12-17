@@ -14,7 +14,7 @@ public record RespuestaCampoInputDto(
 /// DTO recibido desde la App Cliente al solicitar uno o varios servicios recurrentes (sin montos).
 /// </summary>
 /// <remarks>
-/// Flujo: Solicitud única o recurrente (máx. 14 días, cita por cita).
+/// Flujo: Solicitud única o recurrente (máx. días parametrizado en BD, cita por cita).
 /// Reglas: Calcula tarifas 100 % en servidor, valida campos dinámicos y exige aceptación Ley 1581 si hay datos sensibles.
 /// </remarks>
 public record SolicitarCitaDto(
@@ -66,6 +66,57 @@ public record CotizacionCitaDto(
     List<ItemTarifaDto> Items,
     int PrecioTotal,
     string DesgloseJson
+);
+
+/// <summary>
+/// Oferta de servicio visible para operadores elegibles antes de aceptar (sin dirección exacta ni datos Ley 1581).
+/// </summary>
+/// <remarks>
+/// Flujo: Bandeja "Ofertas disponibles" en App Prestador.
+/// Reglas: Aplica mínimo privilegio exponiendo solo ciudad, distancia aproximada, horario, actividad y valor oficial.
+/// </remarks>
+public record CitaDisponibleDto(
+    int CitaId,
+    int ActividadId,
+    string ActividadNombre,
+    bool RequiereEquipo,
+    string CiudadNombre,
+    DateTime FechaProgramadaUtc,
+    double DistanciaKm,
+    int PrecioTotal,
+    string Moneda,
+    bool EsRecurrente
+);
+
+/// <summary>
+/// Resumen operativo de una Cita para las bandejas de Cliente y Operador y el seguimiento en vivo.
+/// </summary>
+/// <remarks>
+/// Flujo: GET /api/Citas/mis-citas y GET /api/Citas/{id}.
+/// Reglas: Solo se entrega a los titulares autorizados y nunca mezcla respuestas sensibles Ley 1581.
+/// </remarks>
+public record CitaResumenDto(
+    int CitaId,
+    int EstadoId,
+    string Estado,
+    int ActividadId,
+    string ActividadNombre,
+    string CiudadNombre,
+    DateTime FechaSolicitudUtc,
+    DateTime FechaProgramadaUtc,
+    string DireccionServicio,
+    double LatitudServicio,
+    double LongitudServicio,
+    int PrecioTotal,
+    string DesgloseJson,
+    string? MedioPagoNombre,
+    Guid? GrupoRecurrenciaId,
+    int? IndiceRecurrencia,
+    int? OperadorId,
+    string? OperadorNombre,
+    string? OperadorTelefono,
+    string? ClienteNombre,
+    string? ClienteTelefono
 );
 
 /// <summary>

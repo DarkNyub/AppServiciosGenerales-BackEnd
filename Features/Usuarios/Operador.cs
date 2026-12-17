@@ -4,11 +4,11 @@ using API.Features.Catalogos;
 namespace API.Features.Usuarios;
 
 /// <summary>
-/// Perfil operativo del prestador de servicios con checks KYC delegados y datos bancarios de dispersión.
+/// Perfil operativo del prestador de servicios con checks KYC delegados, datos bancarios y zona GPS activa.
 /// </summary>
 /// <remarks>
-/// Flujo: Registro, validación KYC/bancaria, disponibilidad y emparejamiento de Citas.
-/// Reglas: No almacena archivos KYC; exige checks obligatorios aprobados antes de operar (Disponible = true).
+/// Flujo: Registro, validación KYC/bancaria, disponibilidad en vivo y emparejamiento geográfico de Citas.
+/// Reglas: No almacena archivos KYC; exige checks obligatorios aprobados antes de operar (Disponible = true) y guarda tiempos en UTC.
 /// </remarks>
 public class Operador
 {
@@ -24,9 +24,13 @@ public class Operador
     public int MedioTransporteId { get; set; }
     public MedioTransporte MedioTransporte { get; set; } = null!;
 
-    // --- COBERTURA GEOGRÁFICA (CIUDAD BASE PARA MATCHING) ---
+    // --- COBERTURA GEOGRÁFICA Y RADIO GPS DINÁMICO (MATCHING) ---
     public int? CiudadId { get; set; }
     public Ciudad? Ciudad { get; set; }
+    public double? LatitudActual { get; set; }
+    public double? LongitudActual { get; set; }
+    public int RadioCoberturaKm { get; set; }
+    public DateTime? UltimaUbicacionUtc { get; set; }
 
     // --- DATOS BANCARIOS PARA DISPERSIÓN (CAPTURADOS EN APP PRESTADOR) ---
     public int? MedioPagoId { get; set; }

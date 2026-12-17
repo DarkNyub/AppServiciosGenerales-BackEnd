@@ -7,11 +7,11 @@ using Microsoft.EntityFrameworkCore;
 namespace API.Features.Citas;
 
 /// <summary>
-/// Gestiona el acceso a datos de Citas, tarifas, campos dinámicos y respuestas protegidas en PostgreSQL.
+/// Gestiona el acceso a datos de Citas, matching geográfico, bloqueo atómico y respuestas protegidas en PostgreSQL.
 /// </summary>
 /// <remarks>
-/// Flujo: Cotización, solicitud única/recurrente, consulta de respuestas Ley 1581, cancelación, asignación y cierre.
-/// Reglas: Consulta únicamente catálogos activos y persiste lotes recurrentes de forma transaccional.
+/// Flujo: Cotización, solicitud única/recurrente, matching atómico, bandejas, respuestas Ley 1581, cancelación y cierre.
+/// Reglas: Ejecuta asignación atómica condicional en BD (ExecuteUpdateAsync) para impedir doble asignación concurrente.
 /// </remarks>
 public class CitaRepository
 {
@@ -24,6 +24,24 @@ public class CitaRepository
 
     public async Task<Cita?> ObtenerPorIdAsync(int id) =>
         await _context.Citas.FindAsync(id);
+
+    public async Task<Cita?> ObtenerConActividadPorIdAsync(int id) =>
+        await _context.Citas
+            .Include(c => c.Actividad)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == id);
+
+    public async Task<Cita?> ObtenerDetallePorIdAsync(int id) =>
+        await _context.Citas
+            .Include(c => c.Actividad)
+            .Include(c => c.Ciudad)
+            .Include(c => c.MedioPago)
+            .Include(c => c.Cliente)
+                .ThenInclude(cl => cl.Usuario)
+            .Include(c => c.Operador)
+                .ThenInclude(op => op!.Usuario)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == id);
 
     public async Task<Cita?> ObtenerConRespuestasPorIdAsync(int id) =>
         await _context.Citas
@@ -44,6 +62,63 @@ public class CitaRepository
                 (c.Estado == EstadoCita.Pendiente || c.Estado == EstadoCita.Asignada))
             .OrderBy(c => c.FechaProgramada)
             .ToListAsync();
+
+    public async Task<List<Cita>> ObtenerCitasPendientesElegiblesAsync(
+        int ciudadId,
+        List<int> actividadIds,
+        bool permiteEquipoPesado) =>
+        await _context.Citas
+            .Include(c => c.Actividad)
+            .Include(c => c.Ciudad)
+                .ThenInclude(ci => ci!.Pais)
+            .AsNoTracking()
+            .Where(c =>
+                c.Estado == EstadoCita.Pendiente &&
+                c.OperadorId == null &&
+                c.CiudadId == ciudadId &&
+                actividadIds.Contains(c.ActividadId) &&
+                (!c.Actividad.RequiereEquipo || permiteEquipoPesado))
+            .OrderBy(c => c.FechaProgramada)
+            .ToListAsync();
+
+    public async Task<List<Cita>> ObtenerCitasPorClienteIdAsync(int clienteId) =>
+        await _context.Citas
+            .Include(c => c.Actividad)
+            .Include(c => c.Ciudad)
+            .Include(c => c.MedioPago)
+            .Include(c => c.Cliente)
+                .ThenInclude(cl => cl.Usuario)
+            .Include(c => c.Operador)
+                .ThenInclude(op => op!.Usuario)
+            .AsNoTracking()
+            .Where(c => c.ClienteId == clienteId)
+            .OrderByDescending(c => c.FechaProgramada)
+            .ToListAsync();
+
+    public async Task<List<Cita>> ObtenerCitasPorOperadorIdAsync(int operadorId) =>
+        await _context.Citas
+            .Include(c => c.Actividad)
+            .Include(c => c.Ciudad)
+            .Include(c => c.MedioPago)
+            .Include(c => c.Cliente)
+                .ThenInclude(cl => cl.Usuario)
+            .Include(c => c.Operador)
+                .ThenInclude(op => op!.Usuario)
+            .AsNoTracking()
+            .Where(c => c.OperadorId == operadorId)
+            .OrderByDescending(c => c.FechaProgramada)
+            .ToListAsync();
+
+    /// <summary>
+    /// Bloqueo atómico en PostgreSQL: solo asigna si la Cita sigue Pendiente y sin operador.
+    /// </summary>
+    /// <returns>1 si este operador ganó la asignación; 0 si otro operador la tomó antes o cambió de estado.</returns>
+    public async Task<int> AsignarOperadorAtomicamenteAsync(int citaId, int operadorId) =>
+        await _context.Citas
+            .Where(c => c.Id == citaId && c.Estado == EstadoCita.Pendiente && c.OperadorId == null)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(c => c.OperadorId, operadorId)
+                .SetProperty(c => c.Estado, EstadoCita.Asignada));
 
     public async Task<Actividad?> ObtenerActividadActivaAsync(int actividadId) =>
         await _context.Actividades
@@ -104,8 +179,9 @@ public class CitaRepository
         return cliente?.Id;
     }
 
-    public async Task<Operador?> ObtenerOperadorConActividadesPorUsuarioIdAsync(int usuarioId) =>
+    public async Task<Operador?> ObtenerOperadorParaMatchingPorUsuarioIdAsync(int usuarioId) =>
         await _context.Operadores
+            .Include(o => o.MedioTransporte)
             .Include(o => o.OperadorActividades)
             .AsNoTracking()
             .FirstOrDefaultAsync(o => o.UsuarioId == usuarioId);

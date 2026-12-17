@@ -1,17 +1,22 @@
+using System.Globalization;
 using API.Shared.Enums;
 using API.Shared.Security;
 
 namespace API.Features.Usuarios;
 
 /// <summary>
-/// Gestiona el registro de clientes y operadores aplicando validaciones de negocio y seguridad.
+/// Gestiona el registro de usuarios, el perfil KYC del operador y su estado operativo/GPS en vivo.
 /// </summary>
 /// <remarks>
-/// Flujo: Alta de usuarios y emisión inicial de JWT.
-/// Reglas: Los operadores nacen con Disponible = false y checks KYC/bancario pendientes hasta aprobación externa.
+/// Flujo: Alta de usuarios, emisión de JWT, control de disponibilidad y verificación KYC/bancaria.
+/// Reglas: Cero hardcode (radio gobernado por ParametrosSistema), bloquea Disponible=true sin KYC y registra timestamps UTC en servidor.
 /// </remarks>
 public class UsuarioService
 {
+    private const string ClaveRadioDefaultKm = "RADIO_COBERTURA_DEFAULT_KM";
+    private const string ClaveRadioMinKm = "RADIO_COBERTURA_MIN_KM";
+    private const string ClaveRadioMaxKm = "RADIO_COBERTURA_MAX_KM";
+
     private readonly UsuarioRepository _repository;
     private readonly PasswordHasher _passwordHasher;
     private readonly JwtTokenService _jwtService;
@@ -54,11 +59,11 @@ public class UsuarioService
     }
 
     /// <summary>
-    /// Registra un nuevo operador vinculado a una o varias actividades activas y sus datos bancarios.
+    /// Registra un nuevo operador vinculado a actividades activas, ciudad base, radio por BD y datos bancarios.
     /// </summary>
     /// <remarks>
     /// Flujo: Registro desde App Prestador.
-    /// Reglas: Asigna Disponible = false y checks KYC/cuenta en false hasta verificación de terceros.
+    /// Reglas: Asigna Disponible = false, checks KYC/cuenta en false y RadioCoberturaKm desde ParametrosSistema.
     /// </remarks>
     public async Task<(string Token, int UsuarioId, int OperadorId)> RegistrarOperadorAsync(RegistroOperadorDto dto)
     {
@@ -83,17 +88,6 @@ public class UsuarioService
         if (idsValidos.Count != idsUnicos.Count)
             throw new ArgumentException("Una o más actividades seleccionadas no existen o están inactivas.");
 
-        var ahoraUtc = DateTime.UtcNow;
-
-        var usuario = new Usuario
-        {
-            NombreCompleto = dto.NombreCompleto.Trim(),
-            Email = emailNormalizado,
-            PasswordHash = _passwordHasher.HashPassword(dto.Password),
-            Telefono = dto.Telefono.Trim(),
-            Rol = RolUsuario.Operador
-        };
-        
         int ciudadIdResuelto;
         if (dto.CiudadId.HasValue)
         {
@@ -109,12 +103,27 @@ public class UsuarioService
             ciudadIdResuelto = ciudadesActivas[0];
         }
 
+        var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClaveRadioDefaultKm]);
+        int radioDefaultKm = ObtenerEnteroObligatorio(parametros, ClaveRadioDefaultKm);
+
+        var ahoraUtc = DateTime.UtcNow;
+
+        var usuario = new Usuario
+        {
+            NombreCompleto = dto.NombreCompleto.Trim(),
+            Email = emailNormalizado,
+            PasswordHash = _passwordHasher.HashPassword(dto.Password),
+            Telefono = dto.Telefono.Trim(),
+            Rol = RolUsuario.Operador
+        };
+
         var operador = new Operador
         {
             Usuario = usuario,
             MedioTransporteId = dto.MedioTransporteId,
             MedioPagoId = dto.MedioPagoId,
             CiudadId = ciudadIdResuelto,
+            RadioCoberturaKm = radioDefaultKm,
             NumeroCuentaPago = dto.NumeroCuentaPago.Trim(),
             // Regla crítica: ningún operador inicia disponible ni con KYC aprobado
             Disponible = false,
@@ -133,5 +142,163 @@ public class UsuarioService
 
         var token = _jwtService.GenerarToken(usuario);
         return (token, usuario.Id, operador.Id);
+    }
+
+    /// <summary>
+    /// Retorna el perfil operativo y estado de checks KYC del operador autenticado.
+    /// </summary>
+    public async Task<PerfilOperadorDto> ObtenerPerfilOperadorAsync(int usuarioId)
+    {
+        var operador = await _repository.ObtenerOperadorCompletoPorUsuarioIdAsync(usuarioId);
+        if (operador == null)
+            throw new KeyNotFoundException("El usuario no tiene un perfil de operador registrado.");
+
+        return new PerfilOperadorDto(
+            OperadorId: operador.Id,
+            UsuarioId: operador.UsuarioId,
+            NombreCompleto: operador.Usuario.NombreCompleto,
+            Email: operador.Usuario.Email,
+            Telefono: operador.Usuario.Telefono,
+            Disponible: operador.Disponible,
+            KycIdentidadAprobado: operador.KycIdentidadAprobado,
+            KycAntecedentesAprobado: operador.KycAntecedentesAprobado,
+            CuentaPagoValidada: operador.CuentaPagoValidada,
+            PuedeOperar: operador.PuedeOperar,
+            CiudadId: operador.CiudadId,
+            CiudadNombre: operador.Ciudad?.Nombre,
+            MedioTransporteId: operador.MedioTransporteId,
+            MedioTransporteNombre: operador.MedioTransporte.Nombre,
+            MedioPagoId: operador.MedioPagoId,
+            MedioPagoNombre: operador.MedioPago?.Nombre,
+            NumeroCuentaPago: operador.NumeroCuentaPago,
+            RadioCoberturaKm: operador.RadioCoberturaKm,
+            LatitudActual: operador.LatitudActual,
+            LongitudActual: operador.LongitudActual,
+            UltimaUbicacionUtc: operador.UltimaUbicacionUtc,
+            Actividades: operador.OperadorActividades
+                .Where(oa => oa.Activo && oa.Actividad.Activo)
+                .OrderBy(oa => oa.Actividad.Nombre)
+                .Select(oa => new ActividadHabilitadaDto(oa.ActividadId, oa.Actividad.Nombre))
+                .ToList()
+        );
+    }
+
+    /// <summary>
+    /// Actualiza disponibilidad, ubicación GPS y radio de cobertura del operador autenticado.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Switch Conectado/Desconectado y actualización de zona en App Prestador.
+    /// Reglas: Bloquea Disponible=true si faltan checks KYC/bancario, valida rango de radio en BD y sella UltimaUbicacionUtc en servidor.
+    /// </remarks>
+    public async Task<RespuestaEstadoOperadorDto> ActualizarEstadoOperadorAsync(
+        int usuarioId,
+        ActualizarEstadoOperadorDto dto)
+    {
+        var operador = await _repository.ObtenerOperadorPorUsuarioIdAsync(usuarioId);
+        if (operador == null)
+            throw new KeyNotFoundException("El usuario no tiene un perfil de operador registrado.");
+
+        if (dto.Latitud.HasValue != dto.Longitud.HasValue)
+            throw new ArgumentException("Debes enviar tanto latitud como longitud para actualizar tu ubicación GPS.");
+
+        if (dto.Latitud.HasValue && (dto.Latitud.Value < -90 || dto.Latitud.Value > 90))
+            throw new ArgumentException("La latitud enviada está fuera del rango geográfico válido (-90 a 90).");
+
+        if (dto.Longitud.HasValue && (dto.Longitud.Value < -180 || dto.Longitud.Value > 180))
+            throw new ArgumentException("La longitud enviada está fuera del rango geográfico válido (-180 a 180).");
+
+        if (dto.RadioCoberturaKm.HasValue)
+        {
+            var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync(
+            [
+                ClaveRadioMinKm,
+                ClaveRadioMaxKm
+            ]);
+            int minKm = ObtenerEnteroObligatorio(parametros, ClaveRadioMinKm);
+            int maxKm = ObtenerEnteroObligatorio(parametros, ClaveRadioMaxKm);
+
+            if (dto.RadioCoberturaKm.Value < minKm || dto.RadioCoberturaKm.Value > maxKm)
+                throw new ArgumentException($"El radio de cobertura debe estar entre {minKm} y {maxKm} km.");
+
+            operador.RadioCoberturaKm = dto.RadioCoberturaKm.Value;
+        }
+
+        if (dto.Latitud.HasValue && dto.Longitud.HasValue)
+        {
+            operador.LatitudActual = dto.Latitud.Value;
+            operador.LongitudActual = dto.Longitud.Value;
+            operador.UltimaUbicacionUtc = DateTime.UtcNow;
+        }
+
+        if (dto.Disponible)
+        {
+            // Regla crítica KYC: ningún operador puede ponerse disponible sin checks aprobados
+            if (!operador.PuedeOperar)
+                throw new InvalidOperationException("No puedes conectarte hasta tener aprobados tus checks de identidad, antecedentes y cuenta bancaria.");
+
+            if (!operador.LatitudActual.HasValue || !operador.LongitudActual.HasValue)
+                throw new ArgumentException("Debes compartir tu ubicación GPS actual para conectarte y recibir ofertas.");
+        }
+
+        operador.Disponible = dto.Disponible;
+        await _repository.ActualizarOperadorAsync(operador);
+
+        var mensaje = operador.Disponible
+            ? "Estás conectado y visible para recibir solicitudes en tu zona."
+            : "Te has desconectado correctamente.";
+
+        return new RespuestaEstadoOperadorDto(
+            Mensaje: mensaje,
+            Disponible: operador.Disponible,
+            RadioCoberturaKm: operador.RadioCoberturaKm,
+            LatitudActual: operador.LatitudActual,
+            LongitudActual: operador.LongitudActual,
+            UltimaUbicacionUtc: operador.UltimaUbicacionUtc
+        );
+    }
+
+    /// <summary>
+    /// Actualiza los checks KYC y validación bancaria de un operador (uso exclusivo de Administrador).
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Aprobación o revocación de checks delegados a terceros.
+    /// Reglas: Si se revoca algún check obligatorio, desconecta automáticamente al operador (Disponible = false).
+    /// </remarks>
+    public async Task<bool> ActualizarVerificacionOperadorAsync(
+        int operadorId,
+        ActualizarVerificacionOperadorDto dto)
+    {
+        var operador = await _repository.ObtenerOperadorPorIdAsync(operadorId);
+        if (operador == null) return false;
+
+        operador.KycIdentidadAprobado = dto.KycIdentidadAprobado;
+        operador.KycAntecedentesAprobado = dto.KycAntecedentesAprobado;
+        operador.CuentaPagoValidada = dto.CuentaPagoValidada;
+        if (!string.IsNullOrWhiteSpace(dto.KycProveedorReferencia))
+            operador.KycProveedorReferencia = dto.KycProveedorReferencia.Trim();
+
+        if (operador.PuedeOperar)
+        {
+            operador.FechaAprobacionKycUtc ??= DateTime.UtcNow;
+        }
+        else
+        {
+            // Revocación inmediata de disponibilidad si pierde algún check obligatorio
+            operador.Disponible = false;
+        }
+
+        await _repository.ActualizarOperadorAsync(operador);
+        return true;
+    }
+
+    private static int ObtenerEnteroObligatorio(Dictionary<string, string> parametros, string clave)
+    {
+        if (!parametros.TryGetValue(clave, out var raw) ||
+            !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int valor))
+        {
+            throw new InvalidOperationException($"El parámetro del sistema '{clave}' no está configurado correctamente en base de datos.");
+        }
+
+        return valor;
     }
 }

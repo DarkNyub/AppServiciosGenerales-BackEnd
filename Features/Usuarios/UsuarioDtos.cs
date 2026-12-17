@@ -36,3 +36,75 @@ public record RespuestaUsuarioDto(
     int UsuarioId,
     int PerfilId
 );
+
+/// <summary>
+/// Actividad habilitada dentro del perfil de un operador.
+/// </summary>
+public record ActividadHabilitadaDto(
+    int ActividadId,
+    string Nombre
+);
+
+/// <summary>
+/// Perfil operativo completo del prestador autenticado (estado KYC, disponibilidad, cobertura y actividades).
+/// </summary>
+/// <remarks>
+/// Flujo: Carga principal del Home en App Prestador.
+/// Reglas: Expone el estado real de los checks KYC/bancarios y la zona GPS activa desde el servidor.
+/// </remarks>
+public record PerfilOperadorDto(
+    int OperadorId,
+    int UsuarioId,
+    string NombreCompleto,
+    string Email,
+    string Telefono,
+    bool Disponible,
+    bool KycIdentidadAprobado,
+    bool KycAntecedentesAprobado,
+    bool CuentaPagoValidada,
+    bool PuedeOperar,
+    int? CiudadId,
+    string? CiudadNombre,
+    int MedioTransporteId,
+    string MedioTransporteNombre,
+    int? MedioPagoId,
+    string? MedioPagoNombre,
+    string NumeroCuentaPago,
+    int RadioCoberturaKm,
+    double? LatitudActual,
+    double? LongitudActual,
+    DateTime? UltimaUbicacionUtc,
+    List<ActividadHabilitadaDto> Actividades
+);
+
+/// <summary>
+/// Solicitud de App Prestador para activar/desactivar disponibilidad y actualizar GPS o radio de cobertura.
+/// </summary>
+public record ActualizarEstadoOperadorDto(
+    bool Disponible,
+    double? Latitud = null,
+    double? Longitud = null,
+    int? RadioCoberturaKm = null
+);
+
+/// <summary>
+/// Confirmación del estado operativo vigente del prestador tras actualizar disponibilidad o ubicación.
+/// </summary>
+public record RespuestaEstadoOperadorDto(
+    string Mensaje,
+    bool Disponible,
+    int RadioCoberturaKm,
+    double? LatitudActual,
+    double? LongitudActual,
+    DateTime? UltimaUbicacionUtc
+);
+
+/// <summary>
+/// Entrada administrativa para actualizar los checks de validación KYC y bancaria de un operador.
+/// </summary>
+public record ActualizarVerificacionOperadorDto(
+    bool KycIdentidadAprobado,
+    bool KycAntecedentesAprobado,
+    bool CuentaPagoValidada,
+    string? KycProveedorReferencia = null
+);

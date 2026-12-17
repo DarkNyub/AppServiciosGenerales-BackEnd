@@ -6,11 +6,11 @@ using API.Shared.Enums;
 namespace API.Features.Citas;
 
 /// <summary>
-/// Orquesta la cotización oficial, creación (única o recurrente), respuestas Ley 1581, cancelación, asignación y cierre de Citas.
+/// Orquesta la cotización oficial, creación (única o recurrente), matching geográfico atómico, seguimiento, respuestas Ley 1581, cancelación y cierre de Citas.
 /// </summary>
 /// <remarks>
 /// Flujo: Ciclo de vida central de una Cita.
-/// Reglas: Tarifas y umbrales operativos gobernados 100 % desde PostgreSQL (cero hardcode), JSON == PrecioTotal, UTC y Ley 1581.
+/// Reglas: Tarifas y umbrales 100 % desde BD (cero hardcode), bloqueo atómico en asignación, JSON == PrecioTotal, UTC y aislamiento Ley 1581.
 /// </remarks>
 public class CitaService
 {
@@ -71,10 +71,6 @@ public class CitaService
     /// <summary>
     /// Crea una Cita única o una serie recurrente validando umbrales en BD, campos dinámicos y Ley 1581.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Solicitud de servicio desde App Cliente.
-    /// Reglas: Lee límites de anticipación, programación, recurrencia y longitud desde ParametrosSistema; genera citas independientes por sesión.
-    /// </remarks>
     public async Task<List<Cita>> SolicitarCitaAsync(int usuarioId, SolicitarCitaDto dto)
     {
         var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
@@ -105,7 +101,6 @@ public class CitaService
             maximoDiasRecurrencia
         );
 
-        // Validar campos configurables de la etapa Solicitud y consentimiento Ley 1581
         var camposSolicitud = await _repository.ObtenerCamposActivosPorActividadYEtapaAsync(
             dto.ActividadId,
             EtapaFormulario.Solicitud
@@ -172,6 +167,141 @@ public class CitaService
     }
 
     /// <summary>
+    /// Lista las Citas pendientes elegibles para el operador autenticado según KYC, ciudad, actividades, movilidad y radio GPS.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Bandeja "Ofertas disponibles" en App Prestador.
+    /// Reglas: Exige KYC aprobado, Disponible=true y GPS activo; filtra con Haversine <= RadioCoberturaKm y omite dirección exacta/Ley 1581.
+    /// </remarks>
+    public async Task<List<CitaDisponibleDto>> ObtenerCitasDisponiblesOperadorAsync(int usuarioId)
+    {
+        var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
+        if (operador == null)
+            throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
+
+        if (!operador.PuedeOperar)
+            throw new InvalidOperationException("Tu cuenta aún tiene validaciones KYC o bancarias pendientes.");
+
+        if (!operador.Disponible)
+            throw new InvalidOperationException("Activa tu disponibilidad para consultar ofertas en tu zona.");
+
+        if (!operador.CiudadId.HasValue || !operador.LatitudActual.HasValue || !operador.LongitudActual.HasValue)
+            throw new InvalidOperationException("Actualiza tu ubicación GPS y ciudad activa antes de consultar ofertas.");
+
+        var actividadIds = operador.OperadorActividades
+            .Where(oa => oa.Activo)
+            .Select(oa => oa.ActividadId)
+            .Distinct()
+            .ToList();
+
+        if (actividadIds.Count == 0)
+            return [];
+
+        var candidatas = await _repository.ObtenerCitasPendientesElegiblesAsync(
+            operador.CiudadId.Value,
+            actividadIds,
+            operador.MedioTransporte.PermiteEquipoPesado
+        );
+
+        var resultado = new List<CitaDisponibleDto>();
+        foreach (var cita in candidatas)
+        {
+            double distanciaKm = CalcularDistanciaKm(
+                operador.LatitudActual.Value,
+                operador.LongitudActual.Value,
+                cita.LatitudServicio,
+                cita.LongitudServicio
+            );
+
+            if (distanciaKm <= operador.RadioCoberturaKm)
+            {
+                string moneda = string.IsNullOrWhiteSpace(cita.Ciudad?.Pais?.Moneda)
+                    ? "COP"
+                    : cita.Ciudad.Pais.Moneda;
+
+                resultado.Add(new CitaDisponibleDto(
+                    CitaId: cita.Id,
+                    ActividadId: cita.ActividadId,
+                    ActividadNombre: cita.Actividad.Nombre,
+                    RequiereEquipo: cita.Actividad.RequiereEquipo,
+                    CiudadNombre: cita.Ciudad?.Nombre ?? string.Empty,
+                    FechaProgramadaUtc: cita.FechaProgramada,
+                    DistanciaKm: distanciaKm,
+                    PrecioTotal: cita.PrecioTotal,
+                    Moneda: moneda,
+                    EsRecurrente: cita.GrupoRecurrenciaId.HasValue
+                ));
+            }
+        }
+
+        return resultado
+            .OrderBy(c => c.DistanciaKm)
+            .ThenBy(c => c.FechaProgramadaUtc)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Devuelve el listado de Citas propias del Cliente o asignadas al Operador autenticado.
+    /// </summary>
+    public async Task<List<CitaResumenDto>> ObtenerMisCitasAsync(int usuarioId, string rol)
+    {
+        if (string.Equals(rol, nameof(RolUsuario.Cliente), StringComparison.OrdinalIgnoreCase))
+        {
+            var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
+            if (clienteId == null)
+                throw new UnauthorizedAccessException("El usuario no tiene un perfil de cliente válido.");
+
+            var citas = await _repository.ObtenerCitasPorClienteIdAsync(clienteId.Value);
+            return citas.Select(MapearResumen).ToList();
+        }
+
+        if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
+        {
+            var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
+            if (operador == null)
+                throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
+
+            var citas = await _repository.ObtenerCitasPorOperadorIdAsync(operador.Id);
+            return citas.Select(MapearResumen).ToList();
+        }
+
+        throw new UnauthorizedAccessException("Rol no autorizado para consultar mis citas.");
+    }
+
+    /// <summary>
+    /// Retorna el estado y detalle operativo actual de una Cita validando titularidad (Anti-IDOR).
+    /// </summary>
+    public async Task<CitaResumenDto> ObtenerDetalleCitaAsync(int citaId, int usuarioId, string rol)
+    {
+        var cita = await _repository.ObtenerDetallePorIdAsync(citaId);
+        if (cita == null)
+            throw new KeyNotFoundException("Cita no encontrada.");
+
+        if (string.Equals(rol, nameof(RolUsuario.Administrador), StringComparison.OrdinalIgnoreCase))
+        {
+            return MapearResumen(cita);
+        }
+
+        if (string.Equals(rol, nameof(RolUsuario.Cliente), StringComparison.OrdinalIgnoreCase))
+        {
+            var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
+            if (clienteId == null || cita.ClienteId != clienteId.Value)
+                throw new UnauthorizedAccessException("No tienes permiso para consultar esta cita.");
+            return MapearResumen(cita);
+        }
+
+        if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
+        {
+            var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
+            if (operador == null || cita.OperadorId != operador.Id)
+                throw new UnauthorizedAccessException("Solo el operador asignado puede consultar el detalle completo de esta cita.");
+            return MapearResumen(cita);
+        }
+
+        throw new UnauthorizedAccessException("Rol no autorizado.");
+    }
+
+    /// <summary>
     /// Retorna las respuestas de formulario de una Cita aplicando aislamiento estricto bajo Ley 1581 (Anti-IDOR).
     /// </summary>
     public async Task<List<CitaRespuestaCampoDto>> ObtenerRespuestasCitaAsync(int citaId, int usuarioId, string rol)
@@ -192,13 +322,12 @@ public class CitaService
         }
         else if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
         {
-            var operador = await _repository.ObtenerOperadorConActividadesPorUsuarioIdAsync(usuarioId);
+            var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
             bool esAsignadoActivo =
                 operador != null &&
                 cita.OperadorId == operador.Id &&
                 (cita.Estado == EstadoCita.Asignada || cita.Estado == EstadoCita.EnCamino);
 
-            // Mínimo privilegio Ley 1581: un operador no asignado o con cita cerrada no puede leer datos sensibles
             if (!esAsignadoActivo)
                 throw new UnauthorizedAccessException("Solo el operador asignado a una cita activa puede consultar sus respuestas.");
         }
@@ -264,41 +393,77 @@ public class CitaService
     }
 
     /// <summary>
-    /// Asigna un operador habilitado a una Cita pendiente validando sus checks KYC y actividades.
+    /// Asigna un operador habilitado a una Cita pendiente mediante bloqueo atómico en PostgreSQL.
     /// </summary>
+    /// <remarks>
+    /// Flujo: Aceptación de oferta desde App Prestador.
+    /// Reglas: Valida KYC, Disponible=true, ciudad, movilidad, actividad y ejecuta ExecuteUpdateAsync condicional contra concurrencia.
+    /// </remarks>
     public async Task AsignarOperadorAsync(int citaId, int usuarioId)
     {
-        var operador = await _repository.ObtenerOperadorConActividadesPorUsuarioIdAsync(usuarioId);
+        var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
         if (operador == null)
             throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
 
         if (!operador.PuedeOperar)
             throw new InvalidOperationException("Tu cuenta aún tiene validaciones KYC o bancarias pendientes.");
 
-        var cita = await _repository.ObtenerPorIdAsync(citaId);
+        if (!operador.Disponible)
+            throw new InvalidOperationException("Debes estar conectado (disponible) para aceptar una cita.");
+
+        var cita = await _repository.ObtenerConActividadPorIdAsync(citaId);
         if (cita == null)
             throw new KeyNotFoundException("Cita no encontrada.");
 
-        if (cita.Estado != EstadoCita.Pendiente)
+        if (cita.Estado != EstadoCita.Pendiente || cita.OperadorId != null)
             throw new InvalidOperationException("Esta cita ya no está disponible.");
+
+        if (cita.CiudadId.HasValue && operador.CiudadId != cita.CiudadId)
+            throw new InvalidOperationException("Esta cita corresponde a una ciudad distinta a tu zona de operación.");
 
         bool tieneActividad = operador.OperadorActividades
             .Any(oa => oa.ActividadId == cita.ActividadId && oa.Activo);
         if (!tieneActividad)
             throw new InvalidOperationException("No estás habilitado para prestar esta actividad.");
 
-        cita.OperadorId = operador.Id;
-        cita.Estado = EstadoCita.Asignada;
+        if (cita.Actividad.RequiereEquipo && !operador.MedioTransporte.PermiteEquipoPesado)
+            throw new InvalidOperationException("Tu medio de transporte no está habilitado para servicios que requieren equipo.");
 
+        // Bloqueo atómico en BD: garantiza que solo un operador pueda ganar la cita bajo concurrencia simultánea
+        int filasAfectadas = await _repository.AsignarOperadorAtomicamenteAsync(citaId, operador.Id);
+        if (filasAfectadas == 0)
+            throw new InvalidOperationException("Esta cita ya fue tomada por otro operador o dejó de estar disponible.");
+    }
+
+    /// <summary>
+    /// Cambia el estado de una Cita asignada a EnCamino cuando el operador inicia su desplazamiento.
+    /// </summary>
+    public async Task MarcarEnCaminoAsync(int citaId, int usuarioId)
+    {
+        var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
+        if (operador == null)
+            throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
+
+        var cita = await _repository.ObtenerPorIdAsync(citaId);
+        if (cita == null)
+            throw new KeyNotFoundException("Cita no encontrada.");
+
+        if (cita.OperadorId != operador.Id)
+            throw new UnauthorizedAccessException("No tienes permiso para actualizar una cita asignada a otro operador.");
+
+        if (cita.Estado != EstadoCita.Asignada)
+            throw new InvalidOperationException("Solo puedes iniciar traslado sobre una cita en estado Asignada.");
+
+        cita.Estado = EstadoCita.EnCamino;
         await _repository.ActualizarAsync(cita);
     }
 
     /// <summary>
-    /// Marca la Cita como finalizada únicamente si la solicita el operador asignado.
+    /// Marca la Cita como finalizada únicamente si la solicita el operador asignado en estado operativo válido.
     /// </summary>
     public async Task FinalizarCitaAsync(int citaId, int usuarioId)
     {
-        var operador = await _repository.ObtenerOperadorConActividadesPorUsuarioIdAsync(usuarioId);
+        var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
         if (operador == null)
             throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
 
@@ -309,8 +474,47 @@ public class CitaService
         if (cita.OperadorId != operador.Id)
             throw new UnauthorizedAccessException("No tienes permiso para finalizar un servicio asignado a otro operador.");
 
+        if (cita.Estado != EstadoCita.Asignada && cita.Estado != EstadoCita.EnCamino)
+            throw new InvalidOperationException("Solo puedes finalizar una cita que esté asignada o en camino.");
+
         cita.Estado = EstadoCita.Finalizada;
         await _repository.ActualizarAsync(cita);
+    }
+
+    private static CitaResumenDto MapearResumen(Cita cita) => new(
+        CitaId: cita.Id,
+        EstadoId: (int)cita.Estado,
+        Estado: cita.Estado.ToString(),
+        ActividadId: cita.ActividadId,
+        ActividadNombre: cita.Actividad.Nombre,
+        CiudadNombre: cita.Ciudad?.Nombre ?? string.Empty,
+        FechaSolicitudUtc: cita.FechaSolicitud,
+        FechaProgramadaUtc: cita.FechaProgramada,
+        DireccionServicio: cita.DireccionServicio,
+        LatitudServicio: cita.LatitudServicio,
+        LongitudServicio: cita.LongitudServicio,
+        PrecioTotal: cita.PrecioTotal,
+        DesgloseJson: cita.PrecioServicio,
+        MedioPagoNombre: cita.MedioPago?.Nombre,
+        GrupoRecurrenciaId: cita.GrupoRecurrenciaId,
+        IndiceRecurrencia: cita.IndiceRecurrencia,
+        OperadorId: cita.OperadorId,
+        OperadorNombre: cita.Operador?.Usuario.NombreCompleto,
+        OperadorTelefono: cita.Operador?.Usuario.Telefono,
+        ClienteNombre: cita.Cliente.Usuario.NombreCompleto,
+        ClienteTelefono: cita.Cliente.Usuario.Telefono
+    );
+
+    private static double CalcularDistanciaKm(double lat1, double lon1, double lat2, double lon2)
+    {
+        const double radioTierraKm = 6371.0;
+        double dLat = (lat2 - lat1) * Math.PI / 180.0;
+        double dLon = (lon2 - lon1) * Math.PI / 180.0;
+        double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                   Math.Cos(lat1 * Math.PI / 180.0) * Math.Cos(lat2 * Math.PI / 180.0) *
+                   Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+        double c = 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
+        return Math.Round(radioTierraKm * c, 2);
     }
 
     private static int ObtenerEnteroObligatorio(Dictionary<string, string> parametros, string clave)
@@ -502,7 +706,6 @@ public class CitaService
         int totalCalculado = items.Sum(i => i.Valor);
         string moneda = string.IsNullOrWhiteSpace(ciudad.Pais.Moneda) ? "COP" : ciudad.Pais.Moneda;
 
-        // Invariante financiera crítica: el desglose JSON debe cuadrar exactamente con PrecioTotal
         var desgloseOficial = new DesglosePrecioDto(moneda, items, totalCalculado);
         if (desgloseOficial.Items.Sum(i => i.Valor) != desgloseOficial.Total || desgloseOficial.Total <= 0)
             throw new InvalidOperationException("Inconsistencia interna en el cálculo del desglose financiero.");
