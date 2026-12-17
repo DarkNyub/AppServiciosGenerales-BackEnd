@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using API.Features.Catalogos;
 using API.Features.Pagos;
+using API.Features.Usuarios;
 using API.Shared.Enums;
 
 namespace API.Features.Citas;
@@ -22,15 +23,25 @@ public class CitaService
     private const string ClaveVentanaConfirmacionMinutos = "VENTANA_CONFIRMACION_MINUTOS";
     private const string ClavePorcentajePenalizacion = "PORCENTAJE_PENALIZACION_CANCELACION";
     private const string ClaveExigirPagoParaMatching = "EXIGIR_PAGO_PARA_MATCHING";
+    private readonly CitaRepository _repository;
+    private readonly PagoService _pagoService;
+    private readonly NotificacionFcmService _fcmService;
+
+    public CitaService(
+        CitaRepository repository,
+        PagoService pagoService,
+        NotificacionFcmService fcmService)
+    {
+        _repository = repository;
+        _pagoService = pagoService;
+        _fcmService = fcmService;
+    }
 
     private static readonly JsonSerializerOptions OpcionesJson = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true
     };
-
-    private readonly CitaRepository _repository;
-    private readonly PagoService _pagoService;
 
     public CitaService(CitaRepository repository, PagoService pagoService)
     {
@@ -170,6 +181,12 @@ public class CitaService
         }
 
         await _repository.CrearMultiplesAsync(citasACrear);
+        if (citasACrear.Count > 0 &&
+            citasACrear[0].CiudadId.HasValue &&
+            !await ObtenerExigirPagoParaMatchingAsync())
+        {
+            await NotificarNuevaOfertaOperadoresCercanosAsync(citasACrear[0]);
+        }
         return citasACrear;
     }
 
@@ -484,6 +501,14 @@ public class CitaService
         int filasAfectadas = await _repository.AsignarOperadorAtomicamenteAsync(citaId, operador.Id);
         if (filasAfectadas == 0)
             throw new InvalidOperationException("Esta cita ya fue tomada por otro operador o dejó de estar disponible.");
+        
+        await NotificarClienteEventoCitaAsync(
+            cita.ClienteId,
+            cita.Id,
+            "OPERADOR_ASIGNADO",
+            "Operador asignado",
+            $"Un prestador aceptó tu solicitud de {cita.Actividad.Nombre}."
+        );
     }
 
     /// <summary>
@@ -539,6 +564,14 @@ public class CitaService
         cita.FechaLimiteConfirmacionUtc = limiteUtc;
 
         await _repository.ActualizarAsync(cita);
+        
+        await NotificarClienteEventoCitaAsync(
+            cita.ClienteId,
+            cita.Id,
+            "OPERADOR_EN_SITIO",
+            "Tu prestador llegó al sitio",
+            $"Confirma su llegada en la app dentro de los próximos {ventanaMinutos} minuto(s) para iniciar el servicio."
+        );
 
         return new RespuestaLlegadaDto(
             Mensaje: $"Llegada reportada. El cliente tiene {ventanaMinutos} minuto(s) para confirmar el inicio.",
@@ -646,6 +679,14 @@ public class CitaService
         // Liquidación automática e idempotente en el ledger ACID de la cartera digital del prestador
         string moneda = string.IsNullOrWhiteSpace(cita.Ciudad?.Pais?.Moneda) ? "COP" : cita.Ciudad.Pais.Moneda;
         await _pagoService.AbonarServicioFinalizadoAsync(cita.Id, operador.Id, cita.PrecioTotal, moneda);
+
+        await NotificarClienteEventoCitaAsync(
+            cita.ClienteId,
+            cita.Id,
+            "CITA_FINALIZADA",
+            "Servicio finalizado",
+            "Tu servicio fue completado. Ingresa a la app para ver el resumen y calificar la atención."
+        );
     }
 
     /// <summary>
@@ -1014,5 +1055,65 @@ public class CitaService
 
         string json = JsonSerializer.Serialize(desgloseOficial, OpcionesJson);
         return (ciudad, desgloseOficial, json);
+    }
+
+    private async Task NotificarNuevaOfertaOperadoresCercanosAsync(Cita cita)
+    {
+        var actividad = await _repository.ObtenerActividadActivaAsync(cita.ActividadId);
+        if (actividad == null || !cita.CiudadId.HasValue)
+            return;
+
+        var candidatos = await _repository.ObtenerOperadoresCandidatosParaPushAsync(
+            cita.CiudadId.Value,
+            cita.ActividadId,
+            actividad.RequiereEquipo
+        );
+
+        var usuarioIdsElegibles = candidatos
+            .Where(o => CalcularDistanciaKm(
+                o.LatitudActual!.Value,
+                o.LongitudActual!.Value,
+                cita.LatitudServicio,
+                cita.LongitudServicio) <= o.RadioCoberturaKm)
+            .Select(o => o.UsuarioId)
+            .Distinct()
+            .ToList();
+
+        if (usuarioIdsElegibles.Count == 0)
+            return;
+
+        await _fcmService.EnviarNotificacionAUsuariosAsync(
+            usuarioIdsElegibles,
+            "Nueva oferta disponible",
+            $"{actividad.Nombre} disponible cerca de tu zona ({cita.PrecioTotal} COP).",
+            new Dictionary<string, string>
+            {
+                ["evento"] = "NUEVA_OFERTA",
+                ["citaId"] = cita.Id.ToString(CultureInfo.InvariantCulture)
+            }
+        );
+    }
+
+    private async Task NotificarClienteEventoCitaAsync(
+        int clienteId,
+        int citaId,
+        string evento,
+        string titulo,
+        string cuerpo)
+    {
+        var usuarioId = await _repository.ObtenerUsuarioIdClientePorClienteIdAsync(clienteId);
+        if (!usuarioId.HasValue)
+            return;
+
+        await _fcmService.EnviarNotificacionAUsuariosAsync(
+            [usuarioId.Value],
+            titulo,
+            cuerpo,
+            new Dictionary<string, string>
+            {
+                ["evento"] = evento,
+                ["citaId"] = citaId.ToString(CultureInfo.InvariantCulture)
+            }
+        );
     }
 }

@@ -238,6 +238,37 @@ public class CitaRepository
             .FirstOrDefaultAsync(o => o.UsuarioId == usuarioId);
 
     /// <summary>
+    /// Obtiene el UsuarioId del cliente dueño de una Cita para notificaciones push sin cargar entidades extra.
+    /// </summary>
+    public async Task<int?> ObtenerUsuarioIdClientePorClienteIdAsync(int clienteId) =>
+        await _context.Clientes
+            .AsNoTracking()
+            .Where(c => c.Id == clienteId)
+            .Select(c => (int?)c.UsuarioId)
+            .FirstOrDefaultAsync();
+
+    /// <summary>
+    /// Obtiene operadores conectados con KYC aprobado, ciudad, actividad y movilidad compatibles para notificar oferta.
+    /// </summary>
+    public async Task<List<Operador>> ObtenerOperadoresCandidatosParaPushAsync(
+        int ciudadId,
+        int actividadId,
+        bool requiereEquipo) =>
+        await _context.Operadores
+            .AsNoTracking()
+            .Where(o =>
+                o.Disponible &&
+                o.KycIdentidadAprobado &&
+                o.KycAntecedentesAprobado &&
+                o.CuentaPagoValidada &&
+                o.CiudadId == ciudadId &&
+                o.LatitudActual.HasValue &&
+                o.LongitudActual.HasValue &&
+                o.OperadorActividades.Any(oa => oa.ActividadId == actividadId && oa.Activo) &&
+                (!requiereEquipo || o.MedioTransporte.PermiteEquipoPesado))
+            .ToListAsync();
+
+    /// <summary>
     /// Consulta en un solo viaje a PostgreSQL los parámetros operativos activos solicitados por clave.
     /// </summary>
     public async Task<Dictionary<string, string>> ObtenerParametrosActivosPorClavesAsync(IEnumerable<string> claves)

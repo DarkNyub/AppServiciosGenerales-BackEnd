@@ -35,6 +35,13 @@ try
     builder.Services.AddScoped<API.Features.Usuarios.UsuarioRepository>();
     builder.Services.AddScoped<API.Features.Usuarios.UsuarioService>();
 
+    builder.Services.AddHttpClient("FirebaseFcm", client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(10);
+    });
+    
+    builder.Services.AddScoped<API.Features.Usuarios.NotificacionFcmService>();
+
     builder.Services.AddScoped<API.Features.Citas.CitaRepository>();
     builder.Services.AddScoped<API.Features.Citas.CitaService>();
 
