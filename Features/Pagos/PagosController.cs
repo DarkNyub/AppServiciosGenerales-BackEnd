@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace API.Features.Pagos;
 
@@ -82,6 +83,7 @@ public class PagosController : ControllerBase
     /// <summary>
     /// Recibe notificaciones asíncronas de MercadoPago verificando firma HMAC-SHA256 y estado real contra la API externa.
     /// </summary>
+    [EnableRateLimiting("Webhook")]
     [AllowAnonymous]
     [HttpPost("webhooks/mercadopago")]
     public async Task<IActionResult> RecibirWebhookMercadoPago([FromQuery(Name = "data.id")] string? dataId = null)

@@ -5,17 +5,24 @@ using API.Shared.Security;
 namespace API.Features.Usuarios;
 
 /// <summary>
-/// Gestiona el registro de usuarios, el perfil KYC del operador y su estado operativo/GPS en vivo.
+/// Gestiona el registro de usuarios, el perfil KYC del operador, su estado operativo/GPS y sus dispositivos FCM.
 /// </summary>
 /// <remarks>
-/// Flujo: Alta de usuarios, emisión de JWT, control de disponibilidad y verificación KYC/bancaria.
-/// Reglas: Cero hardcode (radio gobernado por ParametrosSistema), bloquea Disponible=true sin KYC y registra timestamps UTC en servidor.
+/// Flujo: Alta de usuarios, emisión de JWT, control de disponibilidad, verificación KYC y gestión de tokens push.
+/// Reglas: Cero hardcode (radio en ParametrosSistema), bloquea Disponible=true sin KYC y aplica Anti-IDOR en tokens FCM.
 /// </remarks>
 public class UsuarioService
 {
     private const string ClaveRadioDefaultKm = "RADIO_COBERTURA_DEFAULT_KM";
     private const string ClaveRadioMinKm = "RADIO_COBERTURA_MIN_KM";
     private const string ClaveRadioMaxKm = "RADIO_COBERTURA_MAX_KM";
+
+    private static readonly HashSet<string> PlataformasPermitidas = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ANDROID",
+        "IOS",
+        "WEB"
+    };
 
     private readonly UsuarioRepository _repository;
     private readonly PasswordHasher _passwordHasher;
@@ -61,10 +68,6 @@ public class UsuarioService
     /// <summary>
     /// Registra un nuevo operador vinculado a actividades activas, ciudad base, radio por BD y datos bancarios.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Registro desde App Prestador.
-    /// Reglas: Asigna Disponible = false, checks KYC/cuenta en false y RadioCoberturaKm desde ParametrosSistema.
-    /// </remarks>
     public async Task<(string Token, int UsuarioId, int OperadorId)> RegistrarOperadorAsync(RegistroOperadorDto dto)
     {
         var emailNormalizado = dto.Email.Trim().ToLowerInvariant();
@@ -186,10 +189,6 @@ public class UsuarioService
     /// <summary>
     /// Actualiza disponibilidad, ubicación GPS y radio de cobertura del operador autenticado.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Switch Conectado/Desconectado y actualización de zona en App Prestador.
-    /// Reglas: Bloquea Disponible=true si faltan checks KYC/bancario, valida rango de radio en BD y sella UltimaUbicacionUtc en servidor.
-    /// </remarks>
     public async Task<RespuestaEstadoOperadorDto> ActualizarEstadoOperadorAsync(
         int usuarioId,
         ActualizarEstadoOperadorDto dto)
@@ -232,7 +231,6 @@ public class UsuarioService
 
         if (dto.Disponible)
         {
-            // Regla crítica KYC: ningún operador puede ponerse disponible sin checks aprobados
             if (!operador.PuedeOperar)
                 throw new InvalidOperationException("No puedes conectarte hasta tener aprobados tus checks de identidad, antecedentes y cuenta bancaria.");
 
@@ -260,10 +258,6 @@ public class UsuarioService
     /// <summary>
     /// Actualiza los checks KYC y validación bancaria de un operador (uso exclusivo de Administrador).
     /// </summary>
-    /// <remarks>
-    /// Flujo: Aprobación o revocación de checks delegados a terceros.
-    /// Reglas: Si se revoca algún check obligatorio, desconecta automáticamente al operador (Disponible = false).
-    /// </remarks>
     public async Task<bool> ActualizarVerificacionOperadorAsync(
         int operadorId,
         ActualizarVerificacionOperadorDto dto)
@@ -283,12 +277,95 @@ public class UsuarioService
         }
         else
         {
-            // Revocación inmediata de disponibilidad si pierde algún check obligatorio
             operador.Disponible = false;
         }
 
         await _repository.ActualizarOperadorAsync(operador);
         return true;
+    }
+
+    /// <summary>
+    /// Registra o actualiza de forma idempotente el token FCM del dispositivo para el usuario autenticado.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Registro de push tras autenticación en App Cliente o App Prestador.
+    /// Reglas: Reasigna el dispositivo si cambia de sesión para prevenir envío de alertas a usuarios previos.
+    /// </remarks>
+    public async Task<RespuestaDispositivoFcmDto> RegistrarDispositivoFcmAsync(
+        int usuarioId,
+        RegistrarDispositivoFcmDto dto)
+    {
+        var tokenLimpio = dto.TokenFcm?.Trim() ?? string.Empty;
+        if (tokenLimpio.Length < 10 || tokenLimpio.Length > 512)
+            throw new ArgumentException("El token FCM enviado no tiene un formato o longitud válida.");
+
+        var plataforma = string.IsNullOrWhiteSpace(dto.Plataforma)
+            ? "ANDROID"
+            : dto.Plataforma.Trim().ToUpperInvariant();
+
+        if (!PlataformasPermitidas.Contains(plataforma))
+            throw new ArgumentException("La plataforma del dispositivo debe ser ANDROID, IOS o WEB.");
+
+        var ahoraUtc = DateTime.UtcNow;
+        var existente = await _repository.ObtenerDispositivoPorTokenAsync(tokenLimpio);
+
+        if (existente != null)
+        {
+            existente.UsuarioId = usuarioId;
+            existente.Plataforma = plataforma;
+            existente.Activo = true;
+            existente.UltimaActualizacionUtc = ahoraUtc;
+            await _repository.ActualizarDispositivoAsync(existente);
+
+            return new RespuestaDispositivoFcmDto(
+                Mensaje: "Dispositivo FCM actualizado correctamente.",
+                DispositivoId: existente.Id,
+                Plataforma: existente.Plataforma,
+                Activo: existente.Activo,
+                UltimaActualizacionUtc: existente.UltimaActualizacionUtc
+            );
+        }
+
+        var nuevo = new DispositivoUsuario
+        {
+            UsuarioId = usuarioId,
+            TokenFcm = tokenLimpio,
+            Plataforma = plataforma,
+            Activo = true,
+            FechaCreacionUtc = ahoraUtc,
+            UltimaActualizacionUtc = ahoraUtc
+        };
+
+        await _repository.CrearDispositivoAsync(nuevo);
+
+        return new RespuestaDispositivoFcmDto(
+            Mensaje: "Dispositivo FCM registrado correctamente.",
+            DispositivoId: nuevo.Id,
+            Plataforma: nuevo.Plataforma,
+            Activo: nuevo.Activo,
+            UltimaActualizacionUtc: nuevo.UltimaActualizacionUtc
+        );
+    }
+
+    /// <summary>
+    /// Desactiva un token FCM al cerrar sesión validando titularidad estricta (Anti-IDOR).
+    /// </summary>
+    public async Task DesactivarDispositivoFcmAsync(int usuarioId, DesactivarDispositivoFcmDto dto)
+    {
+        var tokenLimpio = dto.TokenFcm?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(tokenLimpio))
+            throw new ArgumentException("Debes enviar el token FCM a desactivar.");
+
+        var existente = await _repository.ObtenerDispositivoPorTokenAsync(tokenLimpio);
+        if (existente == null)
+            return;
+
+        if (existente.UsuarioId != usuarioId)
+            throw new UnauthorizedAccessException("No tienes permiso para desactivar un dispositivo vinculado a otra cuenta.");
+
+        existente.Activo = false;
+        existente.UltimaActualizacionUtc = DateTime.UtcNow;
+        await _repository.ActualizarDispositivoAsync(existente);
     }
 
     private static int ObtenerEnteroObligatorio(Dictionary<string, string> parametros, string clave)

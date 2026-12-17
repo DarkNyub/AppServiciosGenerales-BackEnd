@@ -1,15 +1,16 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace API.Features.Usuarios;
 
 /// <summary>
-/// Expone el registro público de usuarios y los endpoints protegidos de estado operativo y verificación KYC.
+/// Expone el registro público de usuarios y los endpoints protegidos de estado operativo, verificación KYC y dispositivos FCM.
 /// </summary>
 /// <remarks>
-/// Flujo: Alta de usuarios, gestión de disponibilidad/GPS en App Prestador y aprobación KYC administrativa.
-/// Reglas: Extrae siempre UsuarioId del JWT, protege verificación bajo rol Administrador y delega errores inesperados al middleware global.
+/// Flujo: Alta de usuarios, gestión de disponibilidad/GPS en App Prestador, aprobación KYC y tokens push.
+/// Reglas: Aplica Rate Limiting en registros, extrae UsuarioId del JWT y exige rol Administrador en verificación KYC.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
@@ -25,6 +26,7 @@ public class UsuariosController : ControllerBase
     private int ObtenerUsuarioIdDelToken() =>
         int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
+    [EnableRateLimiting("AuthStrict")]
     [HttpPost("registro-cliente")]
     public async Task<IActionResult> RegistrarCliente([FromBody] RegistroClienteDto dto)
     {
@@ -43,6 +45,7 @@ public class UsuariosController : ControllerBase
         }
     }
 
+    [EnableRateLimiting("AuthStrict")]
     [HttpPost("registro-operador")]
     public async Task<IActionResult> RegistrarOperador([FromBody] RegistroOperadorDto dto)
     {
@@ -125,5 +128,47 @@ public class UsuariosController : ControllerBase
             return NotFound(new { Mensaje = "Operador no encontrado." });
 
         return Ok(new { Mensaje = "Estado de verificación KYC/bancaria actualizado correctamente." });
+    }
+
+    /// <summary>
+    /// Registra o actualiza el token FCM del dispositivo del usuario autenticado (Cliente u Operador).
+    /// </summary>
+    [Authorize]
+    [HttpPost("dispositivo-fcm")]
+    public async Task<IActionResult> RegistrarDispositivoFcm([FromBody] RegistrarDispositivoFcmDto dto)
+    {
+        try
+        {
+            var usuarioId = ObtenerUsuarioIdDelToken();
+            var respuesta = await _usuarioService.RegistrarDispositivoFcmAsync(usuarioId, dto);
+            return Ok(respuesta);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Desactiva el token FCM del dispositivo al cerrar sesión aplicando validación Anti-IDOR.
+    /// </summary>
+    [Authorize]
+    [HttpPut("dispositivo-fcm/desactivar")]
+    public async Task<IActionResult> DesactivarDispositivoFcm([FromBody] DesactivarDispositivoFcmDto dto)
+    {
+        try
+        {
+            var usuarioId = ObtenerUsuarioIdDelToken();
+            await _usuarioService.DesactivarDispositivoFcmAsync(usuarioId, dto);
+            return Ok(new { Mensaje = "Dispositivo FCM desactivado correctamente." });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { Mensaje = ex.Message });
+        }
     }
 }

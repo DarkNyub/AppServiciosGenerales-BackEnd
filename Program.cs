@@ -6,6 +6,9 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using System.Text;
 using API.Shared.Middleware;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 
 // 1. Crear un bloque try-catch global para el arranque
 try 
@@ -39,6 +42,8 @@ try
     builder.Services.AddHttpClient("MercadoPago", client =>
     {
         client.Timeout = TimeSpan.FromSeconds(15);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("AppServiciosGenerales-Backend/1.0");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     });
     builder.Services.AddScoped<API.Features.Pagos.PagoRepository>();
     builder.Services.AddScoped<API.Features.Pagos.PagoService>();
@@ -114,18 +119,96 @@ try
 
     builder.Services.AddHttpContextAccessor();
 
-    // HABILITAR CORS (Vital para que Flutter conecte)
+    // =======================================
+    // CORS restringido por configuración (sin AllowAnyOrigin en producción)
+    // =======================================
+    var corsOriginsRaw = builder.Configuration["Cors:AllowedOrigins"];
+    var allowedOrigins = string.IsNullOrWhiteSpace(corsOriginsRaw)
+        ? Array.Empty<string>()
+        : corsOriginsRaw
+            .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
     builder.Services.AddCors(options =>
     {
-        options.AddPolicy("AllowAll", policy =>
+        options.AddPolicy("AppCorsPolicy", policy =>
         {
-            policy.AllowAnyOrigin()
-                .AllowAnyMethod()
-                .AllowAnyHeader();
+            if (allowedOrigins.Length > 0)
+            {
+                policy.WithOrigins(allowedOrigins)
+                    .AllowAnyMethod()
+                    .AllowAnyHeader();
+            }
+            else if (builder.Environment.IsDevelopment())
+            {
+                policy.SetIsOriginAllowed(origin =>
+                        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.IsLoopback)
+                    .AllowAnyMethod()
+                    .AllowAnyHeader();
+            }
+            // En Production sin Cors:AllowedOrigins explícito, no se emite Access-Control-Allow-Origin: *
+            // (las apps nativas Flutter Android/iOS y Swagger en el mismo origen operan normalmente).
+        });
+    });
+
+    // =======================================
+    // Rate Limiting contra fuerza bruta y abuso de webhooks
+    // =======================================
+    int authPermitLimit = builder.Configuration.GetValue<int?>("RateLimiting:AuthPermitLimit") ?? 20;
+    int webhookPermitLimit = builder.Configuration.GetValue<int?>("RateLimiting:WebhookPermitLimit") ?? 60;
+
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.OnRejected = async (context, cancellationToken) =>
+        {
+            context.HttpContext.Response.ContentType = "application/json";
+            await context.HttpContext.Response.WriteAsync(
+                "{\"mensaje\":\"Demasiadas solicitudes. Intenta nuevamente en un minuto.\"}",
+                cancellationToken
+            );
+        };
+
+        options.AddPolicy("AuthStrict", httpContext =>
+        {
+            string ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            return RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: $"auth:{ip}",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = authPermitLimit,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
+        });
+
+        options.AddPolicy("Webhook", httpContext =>
+        {
+            string ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            return RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: $"webhook:{ip}",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = webhookPermitLimit,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
         });
     });
 
     var app = builder.Build();
+
+    // Respeta IP real y esquema HTTPS detrás del proxy inverso de Azure App Service
+    var forwardedOptions = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+    };
+    forwardedOptions.KnownIPNetworks.Clear();
+    forwardedOptions.KnownProxies.Clear();
+    app.UseForwardedHeaders(forwardedOptions);
 
     // Captura excepciones no controladas en todo el pipeline antes de Swagger, CORS, Auth y Controllers
     app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
@@ -149,7 +232,9 @@ try
     app.UseHttpsRedirection();
 
     // ACTIVAR CORS AQUÍ
-    app.UseCors("AllowAll");
+    //app.UseCors("AllowAll");
+    app.UseCors("AppCorsPolicy");
+    app.UseRateLimiter();
 
     // EL ORDEN ES CRÍTICO: Primero Autenticar, luego Autorizar
     app.UseAuthentication();

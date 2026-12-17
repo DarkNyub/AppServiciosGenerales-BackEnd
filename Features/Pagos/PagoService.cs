@@ -153,7 +153,12 @@ public class PagoService
         var body = await response.Content.ReadAsStringAsync();
 
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"MercadoPago rechazó la creación del checkout (HTTP {(int)response.StatusCode}).");
+        {
+            var detalleError = ExtraerResumenErrorMercadoPago(body);
+            throw new InvalidOperationException(
+                $"MercadoPago rechazó la creación del checkout (HTTP {(int)response.StatusCode}{detalleError})."
+            );
+        }
 
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
@@ -383,7 +388,12 @@ public class PagoService
         var body = await response.Content.ReadAsStringAsync();
 
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"MercadoPago rechazó el reembolso de la Cita #{citaId} (HTTP {(int)response.StatusCode}).");
+        {
+            var detalleError = ExtraerResumenErrorMercadoPago(body);
+            throw new InvalidOperationException(
+                $"MercadoPago rechazó el reembolso de la Cita #{citaId} (HTTP {(int)response.StatusCode}{detalleError})."
+            );
+        }
 
         string? refundId = null;
         if (!string.IsNullOrWhiteSpace(body))
@@ -574,5 +584,34 @@ public class PagoService
         byte[] recibidoBytes = Encoding.UTF8.GetBytes(v1.Trim().ToLowerInvariant());
         byte[] calculadoBytes = Encoding.UTF8.GetBytes(calculado);
         return CryptographicOperations.FixedTimeEquals(recibidoBytes, calculadoBytes);
+    }
+    
+    /// <summary>
+    /// Extrae únicamente código y mensaje funcionales de un error de MercadoPago sin exponer secretos ni payloads crudos.
+    /// </summary>
+    private static string ExtraerResumenErrorMercadoPago(string rawBody)
+    {
+        if (string.IsNullOrWhiteSpace(rawBody))
+            return string.Empty;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawBody);
+            var root = doc.RootElement;
+            string? code = root.TryGetProperty("code", out var cProp) ? cProp.ToString() : null;
+            string? error = root.TryGetProperty("error", out var eProp) ? eProp.ToString() : null;
+            string? message = root.TryGetProperty("message", out var mProp) ? mProp.ToString() : null;
+
+            var partes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(code)) partes.Add(code);
+            if (!string.IsNullOrWhiteSpace(error) && !string.Equals(error, code, StringComparison.OrdinalIgnoreCase)) partes.Add(error);
+            if (!string.IsNullOrWhiteSpace(message)) partes.Add(message);
+
+            return partes.Count > 0 ? $" - {string.Join(": ", partes)}" : string.Empty;
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
     }
 }

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace API.Features.Autenticacion;
 
@@ -24,6 +25,7 @@ public class AutenticacionController : ControllerBase
         _environment = environment;
     }
 
+    [EnableRateLimiting("AuthStrict")]
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginDto dto)
     {

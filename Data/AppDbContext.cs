@@ -10,8 +10,8 @@ namespace API.Data;
 /// Contexto EF Core Code-First contra PostgreSQL en Neon.
 /// </summary>
 /// <remarks>
-/// Flujo: Persistencia transaccional, catálogos dinámicos, pagos, cartera digital ACID y parámetros operativos.
-/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas de negocio e idempotencia.
+/// Flujo: Persistencia transaccional, catálogos dinámicos, pagos, cartera digital ACID, dispositivos FCM y parámetros operativos.
+/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas de negocio, privacidad e idempotencia.
 /// </remarks>
 public class AppDbContext : DbContext
 {
@@ -29,11 +29,12 @@ public class AppDbContext : DbContext
     public DbSet<MedioPago> MediosPago => Set<MedioPago>();
     public DbSet<ParametroSistema> ParametrosSistema => Set<ParametroSistema>();
 
-    // Usuarios
+    // Usuarios y Dispositivos Push (FCM)
     public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<Cliente> Clientes => Set<Cliente>();
     public DbSet<Operador> Operadores => Set<Operador>();
     public DbSet<OperadorActividad> OperadorActividades => Set<OperadorActividad>();
+    public DbSet<DispositivoUsuario> DispositivosUsuarios => Set<DispositivoUsuario>();
 
     // Transaccional, Pagos y Cartera Digital (Ledger ACID)
     public DbSet<Cita> Citas => Set<Cita>();
@@ -50,6 +51,14 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Usuario>()
             .HasIndex(u => u.Email)
             .IsUnique();
+
+        // Token FCM único por dispositivo (reasignable si cambia de sesión)
+        modelBuilder.Entity<DispositivoUsuario>()
+            .HasIndex(d => d.TokenFcm)
+            .IsUnique();
+
+        modelBuilder.Entity<DispositivoUsuario>()
+            .HasIndex(d => new { d.UsuarioId, d.Activo });
 
         // Clave única para parámetros operativos y de UI del sistema
         modelBuilder.Entity<ParametroSistema>()

@@ -4,11 +4,11 @@ using Microsoft.EntityFrameworkCore;
 namespace API.Features.Usuarios;
 
 /// <summary>
-/// Repositorio de persistencia, validaciones referenciales y gestión de estado operativo para Clientes y Operadores.
+/// Repositorio de persistencia, validaciones referenciales, estado operativo y dispositivos FCM para Usuarios.
 /// </summary>
 /// <remarks>
-/// Flujo: Registro de usuarios, consulta de perfil KYC y actualización de disponibilidad/GPS en PostgreSQL.
-/// Reglas: Garantiza unicidad de correo, existencia activa de catálogos y consulta de parámetros desde BD.
+/// Flujo: Registro de usuarios, perfil KYC, actualización GPS/radio y gestión de tokens push en PostgreSQL.
+/// Reglas: Garantiza unicidad de correo y TokenFcm, existencia activa de catálogos y consulta de parámetros desde BD.
 /// </remarks>
 public class UsuarioRepository
 {
@@ -93,6 +93,36 @@ public class UsuarioRepository
     public async Task ActualizarOperadorAsync(Operador operador)
     {
         _context.Operadores.Update(operador);
+        await _context.SaveChangesAsync();
+    }
+
+    // --- DISPOSITIVOS PUSH (FCM) ---
+    public async Task<DispositivoUsuario?> ObtenerDispositivoPorTokenAsync(string tokenFcm) =>
+        await _context.DispositivosUsuarios
+            .FirstOrDefaultAsync(d => d.TokenFcm == tokenFcm);
+
+    public async Task<List<string>> ObtenerTokensFcmActivosPorUsuariosIdsAsync(IEnumerable<int> usuarioIds)
+    {
+        var ids = usuarioIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+
+        return await _context.DispositivosUsuarios
+            .AsNoTracking()
+            .Where(d => d.Activo && ids.Contains(d.UsuarioId))
+            .Select(d => d.TokenFcm)
+            .Distinct()
+            .ToListAsync();
+    }
+
+    public async Task CrearDispositivoAsync(DispositivoUsuario dispositivo)
+    {
+        _context.DispositivosUsuarios.Add(dispositivo);
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task ActualizarDispositivoAsync(DispositivoUsuario dispositivo)
+    {
+        _context.DispositivosUsuarios.Update(dispositivo);
         await _context.SaveChangesAsync();
     }
 }

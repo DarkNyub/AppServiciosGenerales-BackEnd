@@ -716,6 +716,44 @@ namespace API.Migrations
                     b.ToTable("Clientes");
                 });
 
+            modelBuilder.Entity("API.Features.Usuarios.DispositivoUsuario", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("FechaCreacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Plataforma")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TokenFcm")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UltimaActualizacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenFcm")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId", "Activo");
+
+                    b.ToTable("DispositivosUsuarios");
+                });
+
             modelBuilder.Entity("API.Features.Usuarios.Operador", b =>
                 {
                     b.Property<int>("Id")
@@ -1032,6 +1070,17 @@ namespace API.Migrations
                 });
 
             modelBuilder.Entity("API.Features.Usuarios.Cliente", b =>
+                {
+                    b.HasOne("API.Features.Usuarios.Usuario", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("API.Features.Usuarios.DispositivoUsuario", b =>
                 {
                     b.HasOne("API.Features.Usuarios.Usuario", "Usuario")
                         .WithMany()

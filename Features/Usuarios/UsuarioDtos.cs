@@ -108,3 +108,29 @@ public record ActualizarVerificacionOperadorDto(
     bool CuentaPagoValidada,
     string? KycProveedorReferencia = null
 );
+
+/// <summary>
+/// Entrada para vincular o refrescar el token FCM del dispositivo del usuario autenticado.
+/// </summary>
+public record RegistrarDispositivoFcmDto(
+    string TokenFcm,
+    string Plataforma = "ANDROID"
+);
+
+/// <summary>
+/// Entrada para desactivar un token FCM al cerrar sesión en el dispositivo.
+/// </summary>
+public record DesactivarDispositivoFcmDto(
+    string TokenFcm
+);
+
+/// <summary>
+/// Confirmación del estado de registro de un dispositivo FCM.
+/// </summary>
+public record RespuestaDispositivoFcmDto(
+    string Mensaje,
+    int DispositivoId,
+    string Plataforma,
+    bool Activo,
+    DateTime UltimaActualizacionUtc
+);
