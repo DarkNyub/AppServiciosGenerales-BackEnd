@@ -6,11 +6,11 @@ using API.Shared.Enums;
 namespace API.Features.Citas;
 
 /// <summary>
-/// Orquesta la cotización oficial, creación (única o recurrente), matching geográfico atómico, seguimiento, respuestas Ley 1581, cancelación y cierre de Citas.
+/// Orquesta el ciclo de vida completo de una Cita: cotización, solicitud, matching atómico, llegada con ventana UTC, cierre dinámico y calificación bidireccional.
 /// </summary>
 /// <remarks>
-/// Flujo: Ciclo de vida central de una Cita.
-/// Reglas: Tarifas y umbrales 100 % desde BD (cero hardcode), bloqueo atómico en asignación, JSON == PrecioTotal, UTC y aislamiento Ley 1581.
+/// Flujo: Operación central entre App Cliente y App Prestador.
+/// Reglas: Cero hardcode (umbrales en ParametrosSistema), timestamps UTC de servidor sin timers en memoria, JSON == PrecioTotal y aislamiento Ley 1581.
 /// </remarks>
 public class CitaService
 {
@@ -18,6 +18,8 @@ public class CitaService
     private const string ClaveMaximoDiasRecurrencia = "MAXIMO_DIAS_RECURRENCIA";
     private const string ClaveMaximoDiasProgramacion = "MAXIMO_DIAS_PROGRAMACION";
     private const string ClaveMaximoLongitudTextoCampo = "MAXIMO_LONGITUD_TEXTO_CAMPO";
+    private const string ClaveVentanaConfirmacionMinutos = "VENTANA_CONFIRMACION_MINUTOS";
+    private const string ClavePorcentajePenalizacion = "PORCENTAJE_PENALIZACION_CANCELACION";
 
     private static readonly JsonSerializerOptions OpcionesJson = new()
     {
@@ -169,10 +171,6 @@ public class CitaService
     /// <summary>
     /// Lista las Citas pendientes elegibles para el operador autenticado según KYC, ciudad, actividades, movilidad y radio GPS.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Bandeja "Ofertas disponibles" en App Prestador.
-    /// Reglas: Exige KYC aprobado, Disponible=true y GPS activo; filtra con Haversine <= RadioCoberturaKm y omite dirección exacta/Ley 1581.
-    /// </remarks>
     public async Task<List<CitaDisponibleDto>> ObtenerCitasDisponiblesOperadorAsync(int usuarioId)
     {
         var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
@@ -241,35 +239,54 @@ public class CitaService
     }
 
     /// <summary>
-    /// Devuelve el listado de Citas propias del Cliente o asignadas al Operador autenticado.
+    /// Devuelve el listado de Citas propias del Cliente o asignadas al Operador, reconciliando vencimientos UTC de llegada.
     /// </summary>
     public async Task<List<CitaResumenDto>> ObtenerMisCitasAsync(int usuarioId, string rol)
     {
+        List<Cita> citas;
         if (string.Equals(rol, nameof(RolUsuario.Cliente), StringComparison.OrdinalIgnoreCase))
         {
             var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
             if (clienteId == null)
                 throw new UnauthorizedAccessException("El usuario no tiene un perfil de cliente válido.");
 
-            var citas = await _repository.ObtenerCitasPorClienteIdAsync(clienteId.Value);
-            return citas.Select(MapearResumen).ToList();
+            citas = await _repository.ObtenerCitasPorClienteIdAsync(clienteId.Value);
         }
-
-        if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
         {
             var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
             if (operador == null)
                 throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
 
-            var citas = await _repository.ObtenerCitasPorOperadorIdAsync(operador.Id);
-            return citas.Select(MapearResumen).ToList();
+            citas = await _repository.ObtenerCitasPorOperadorIdAsync(operador.Id);
+        }
+        else
+        {
+            throw new UnauthorizedAccessException("Rol no autorizado para consultar mis citas.");
         }
 
-        throw new UnauthorizedAccessException("Rol no autorizado para consultar mis citas.");
+        // Evaluación perezosa de ventanas UTC vencidas (compatible con Azure App Service Free Tier)
+        var ahoraUtc = DateTime.UtcNow;
+        var citasVencidas = citas
+            .Where(c => c.Estado == EstadoCita.EnSitio &&
+                        c.FechaLimiteConfirmacionUtc.HasValue &&
+                        ahoraUtc > c.FechaLimiteConfirmacionUtc.Value)
+            .ToList();
+
+        if (citasVencidas.Count > 0)
+        {
+            int porcentajePenalizacion = await ObtenerPorcentajePenalizacionAsync();
+            foreach (var vencida in citasVencidas)
+            {
+                await AplicarExpiracionVentanaEnMemoriaYBdAsync(vencida, porcentajePenalizacion);
+            }
+        }
+
+        return citas.Select(c => MapearResumen(c, usuarioId)).ToList();
     }
 
     /// <summary>
-    /// Retorna el estado y detalle operativo actual de una Cita validando titularidad (Anti-IDOR).
+    /// Retorna el estado y detalle operativo actual de una Cita validando titularidad (Anti-IDOR) y vencimiento UTC.
     /// </summary>
     public async Task<CitaResumenDto> ObtenerDetalleCitaAsync(int citaId, int usuarioId, string rol)
     {
@@ -279,26 +296,34 @@ public class CitaService
 
         if (string.Equals(rol, nameof(RolUsuario.Administrador), StringComparison.OrdinalIgnoreCase))
         {
-            return MapearResumen(cita);
+            // Acceso autorizado por rol administrativo
         }
-
-        if (string.Equals(rol, nameof(RolUsuario.Cliente), StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(rol, nameof(RolUsuario.Cliente), StringComparison.OrdinalIgnoreCase))
         {
             var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
             if (clienteId == null || cita.ClienteId != clienteId.Value)
                 throw new UnauthorizedAccessException("No tienes permiso para consultar esta cita.");
-            return MapearResumen(cita);
         }
-
-        if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
         {
             var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
             if (operador == null || cita.OperadorId != operador.Id)
                 throw new UnauthorizedAccessException("Solo el operador asignado puede consultar el detalle completo de esta cita.");
-            return MapearResumen(cita);
+        }
+        else
+        {
+            throw new UnauthorizedAccessException("Rol no autorizado.");
         }
 
-        throw new UnauthorizedAccessException("Rol no autorizado.");
+        if (cita.Estado == EstadoCita.EnSitio &&
+            cita.FechaLimiteConfirmacionUtc.HasValue &&
+            DateTime.UtcNow > cita.FechaLimiteConfirmacionUtc.Value)
+        {
+            int porcentajePenalizacion = await ObtenerPorcentajePenalizacionAsync();
+            await AplicarExpiracionVentanaEnMemoriaYBdAsync(cita, porcentajePenalizacion);
+        }
+
+        return MapearResumen(cita, usuarioId);
     }
 
     /// <summary>
@@ -326,7 +351,10 @@ public class CitaService
             bool esAsignadoActivo =
                 operador != null &&
                 cita.OperadorId == operador.Id &&
-                (cita.Estado == EstadoCita.Asignada || cita.Estado == EstadoCita.EnCamino);
+                (cita.Estado == EstadoCita.Asignada ||
+                 cita.Estado == EstadoCita.EnCamino ||
+                 cita.Estado == EstadoCita.EnSitio ||
+                 cita.Estado == EstadoCita.EnCurso);
 
             if (!esAsignadoActivo)
                 throw new UnauthorizedAccessException("Solo el operador asignado a una cita activa puede consultar sus respuestas.");
@@ -381,13 +409,21 @@ public class CitaService
             );
 
             foreach (var item in citasGrupo)
+            {
                 item.Estado = EstadoCita.Cancelada;
+                item.MotivoCancelacion = "CANCELADA_CLIENTE";
+                item.MontoPenalizacion = 0;
+                item.MontoReembolso = item.PrecioTotal;
+            }
 
             await _repository.GuardarCambiosAsync();
             return citasGrupo.Select(c => c.Id).ToList();
         }
 
         cita.Estado = EstadoCita.Cancelada;
+        cita.MotivoCancelacion = "CANCELADA_CLIENTE";
+        cita.MontoPenalizacion = 0;
+        cita.MontoReembolso = cita.PrecioTotal;
         await _repository.ActualizarAsync(cita);
         return [cita.Id];
     }
@@ -395,10 +431,6 @@ public class CitaService
     /// <summary>
     /// Asigna un operador habilitado a una Cita pendiente mediante bloqueo atómico en PostgreSQL.
     /// </summary>
-    /// <remarks>
-    /// Flujo: Aceptación de oferta desde App Prestador.
-    /// Reglas: Valida KYC, Disponible=true, ciudad, movilidad, actividad y ejecuta ExecuteUpdateAsync condicional contra concurrencia.
-    /// </remarks>
     public async Task AsignarOperadorAsync(int citaId, int usuarioId)
     {
         var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
@@ -429,7 +461,6 @@ public class CitaService
         if (cita.Actividad.RequiereEquipo && !operador.MedioTransporte.PermiteEquipoPesado)
             throw new InvalidOperationException("Tu medio de transporte no está habilitado para servicios que requieren equipo.");
 
-        // Bloqueo atómico en BD: garantiza que solo un operador pueda ganar la cita bajo concurrencia simultánea
         int filasAfectadas = await _repository.AsignarOperadorAtomicamenteAsync(citaId, operador.Id);
         if (filasAfectadas == 0)
             throw new InvalidOperationException("Esta cita ya fue tomada por otro operador o dejó de estar disponible.");
@@ -459,9 +490,98 @@ public class CitaService
     }
 
     /// <summary>
-    /// Marca la Cita como finalizada únicamente si la solicita el operador asignado en estado operativo válido.
+    /// Registra la llegada del operador al destino sellando timestamps UTC y abriendo la ventana parametrizada de confirmación.
     /// </summary>
-    public async Task FinalizarCitaAsync(int citaId, int usuarioId)
+    /// <remarks>
+    /// Flujo: Reporte de llegada desde App Prestador.
+    /// Reglas: Lee VENTANA_CONFIRMACION_MINUTOS de ParametrosSistema; persiste FechaLimiteConfirmacionUtc en BD para evitar timers en memoria.
+    /// </remarks>
+    public async Task<RespuestaLlegadaDto> ReportarLlegadaOperadorAsync(int citaId, int usuarioId)
+    {
+        var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
+        if (operador == null)
+            throw new UnauthorizedAccessException("El usuario no tiene un perfil de operador válido.");
+
+        var cita = await _repository.ObtenerPorIdAsync(citaId);
+        if (cita == null)
+            throw new KeyNotFoundException("Cita no encontrada.");
+
+        if (cita.OperadorId != operador.Id)
+            throw new UnauthorizedAccessException("No tienes permiso para reportar llegada en una cita asignada a otro operador.");
+
+        if (cita.Estado != EstadoCita.Asignada && cita.Estado != EstadoCita.EnCamino)
+            throw new InvalidOperationException("Solo puedes reportar llegada sobre una cita Asignada o EnCamino.");
+
+        var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClaveVentanaConfirmacionMinutos]);
+        int ventanaMinutos = ObtenerEnteroObligatorio(parametros, ClaveVentanaConfirmacionMinutos);
+
+        var ahoraUtc = DateTime.UtcNow;
+        var limiteUtc = ahoraUtc.AddMinutes(ventanaMinutos);
+
+        cita.Estado = EstadoCita.EnSitio;
+        cita.FechaLlegadaOperadorUtc = ahoraUtc;
+        cita.FechaLimiteConfirmacionUtc = limiteUtc;
+
+        await _repository.ActualizarAsync(cita);
+
+        return new RespuestaLlegadaDto(
+            Mensaje: $"Llegada reportada. El cliente tiene {ventanaMinutos} minuto(s) para confirmar el inicio.",
+            CitaId: cita.Id,
+            FechaLlegadaOperadorUtc: ahoraUtc,
+            FechaLimiteConfirmacionUtc: limiteUtc,
+            VentanaConfirmacionMinutos: ventanaMinutos
+        );
+    }
+
+    /// <summary>
+    /// Confirma la llegada del operador por parte del cliente o aplica cancelación automática con penalización si venció la ventana UTC.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Botón "Confirmar llegada" en App Cliente.
+    /// Reglas: Si DateTime.UtcNow supera FechaLimiteConfirmacionUtc, cancela con retención PORCENTAJE_PENALIZACION_CANCELACION y bandera de discrepancia.
+    /// </remarks>
+    public async Task<string> ConfirmarLlegadaClienteAsync(int citaId, int usuarioId)
+    {
+        var clienteId = await _repository.ObtenerClienteIdPorUsuarioIdAsync(usuarioId);
+        if (clienteId == null)
+            throw new UnauthorizedAccessException("El usuario no tiene un perfil de cliente válido.");
+
+        var cita = await _repository.ObtenerPorIdAsync(citaId);
+        if (cita == null)
+            throw new KeyNotFoundException("Cita no encontrada.");
+
+        if (cita.ClienteId != clienteId.Value)
+            throw new UnauthorizedAccessException("No tienes permiso para confirmar la llegada de esta cita.");
+
+        if (cita.Estado != EstadoCita.EnSitio || !cita.FechaLimiteConfirmacionUtc.HasValue)
+            throw new InvalidOperationException("Esta cita no está esperando confirmación de llegada.");
+
+        var ahoraUtc = DateTime.UtcNow;
+        if (ahoraUtc > cita.FechaLimiteConfirmacionUtc.Value)
+        {
+            int porcentajePenalizacion = await ObtenerPorcentajePenalizacionAsync();
+            await AplicarExpiracionVentanaEnMemoriaYBdAsync(cita, porcentajePenalizacion);
+
+            throw new InvalidOperationException(
+                $"El tiempo máximo de confirmación venció. La cita fue cancelada con retención del {porcentajePenalizacion}% ({cita.MontoPenalizacion} COP) y reembolso de {cita.MontoReembolso} COP."
+            );
+        }
+
+        cita.FechaConfirmacionClienteUtc = ahoraUtc;
+        cita.Estado = EstadoCita.EnCurso;
+
+        await _repository.ActualizarAsync(cita);
+        return "Llegada confirmada. El servicio se encuentra en curso.";
+    }
+
+    /// <summary>
+    /// Finaliza una Cita en curso validando y persistiendo los campos dinámicos configurados para la etapa Cierre.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Cierre de prestación desde App Prestador.
+    /// Reglas: Exige EstadoCita.EnCurso (confirmada por el cliente), valida respuestas etapa Cierre contra BD y sella FechaFinalizacionUtc.
+    /// </remarks>
+    public async Task FinalizarCitaAsync(int citaId, int usuarioId, FinalizarCitaDto? dto = null)
     {
         var operador = await _repository.ObtenerOperadorParaMatchingPorUsuarioIdAsync(usuarioId);
         if (operador == null)
@@ -474,14 +594,153 @@ public class CitaService
         if (cita.OperadorId != operador.Id)
             throw new UnauthorizedAccessException("No tienes permiso para finalizar un servicio asignado a otro operador.");
 
-        if (cita.Estado != EstadoCita.Asignada && cita.Estado != EstadoCita.EnCamino)
-            throw new InvalidOperationException("Solo puedes finalizar una cita que esté asignada o en camino.");
+        // Si el cliente nunca confirmó y la ventana ya venció, reconciliar antes de responder
+        if (cita.Estado == EstadoCita.EnSitio &&
+            cita.FechaLimiteConfirmacionUtc.HasValue &&
+            DateTime.UtcNow > cita.FechaLimiteConfirmacionUtc.Value)
+        {
+            int porcentajePenalizacion = await ObtenerPorcentajePenalizacionAsync();
+            await AplicarExpiracionVentanaEnMemoriaYBdAsync(cita, porcentajePenalizacion);
+            throw new InvalidOperationException("La ventana de confirmación del cliente venció y la cita fue cancelada automáticamente.");
+        }
+
+        if (cita.Estado != EstadoCita.EnCurso)
+            throw new InvalidOperationException("Solo puedes finalizar un servicio que esté en curso tras la confirmación del cliente.");
+
+        var camposCierre = await _repository.ObtenerCamposActivosPorActividadYEtapaAsync(
+            cita.ActividadId,
+            EtapaFormulario.Cierre
+        );
+
+        var ahoraUtc = DateTime.UtcNow;
+        var respuestasCierre = new List<CitaRespuestaCampo>();
+
+        if (camposCierre.Count > 0 || (dto?.RespuestasCampos != null && dto.RespuestasCampos.Count > 0))
+        {
+            var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClaveMaximoLongitudTextoCampo]);
+            int maxLongitud = ObtenerEnteroObligatorio(parametros, ClaveMaximoLongitudTextoCampo);
+
+            var validadas = ValidarYConstruirRespuestas(camposCierre, dto?.RespuestasCampos, maxLongitud);
+            respuestasCierre = validadas.Select(r => new CitaRespuestaCampo
+            {
+                CitaId = cita.Id,
+                CampoActividadId = r.CampoActividadId,
+                Valor = r.Valor,
+                EsDatoSensible = r.EsDatoSensible,
+                FechaRegistroUtc = ahoraUtc
+            }).ToList();
+        }
 
         cita.Estado = EstadoCita.Finalizada;
-        await _repository.ActualizarAsync(cita);
+        cita.FechaFinalizacionUtc = ahoraUtc;
+
+        await _repository.FinalizarConRespuestasAsync(cita, respuestasCierre);
     }
 
-    private static CitaResumenDto MapearResumen(Cita cita) => new(
+    /// <summary>
+    /// Registra la calificación y comentario bidireccional (Cliente <-> Operador) sobre una Cita finalizada.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Feedback posterior al cierre del servicio.
+    /// Reglas: Solo titulares de la cita finalizada, puntaje 1..5, sin duplicados por autor y longitud gobernada por BD.
+    /// </remarks>
+    public async Task<CitaCalificacion> CalificarCitaAsync(
+        int citaId,
+        int usuarioId,
+        string rol,
+        CalificarCitaDto dto)
+    {
+        if (dto.Puntaje < 1 || dto.Puntaje > 5)
+            throw new ArgumentException("La calificación debe estar entre 1 y 5 estrellas.");
+
+        var cita = await _repository.ObtenerParaCalificacionPorIdAsync(citaId);
+        if (cita == null)
+            throw new KeyNotFoundException("Cita no encontrada.");
+
+        if (cita.Estado != EstadoCita.Finalizada)
+            throw new InvalidOperationException("Solo puedes calificar un servicio que ya haya finalizado.");
+
+        if (cita.Operador == null)
+            throw new InvalidOperationException("Esta cita no tiene un operador asignado para calificar.");
+
+        RolUsuario rolAutor;
+        int evaluadoUsuarioId;
+
+        if (string.Equals(rol, nameof(RolUsuario.Cliente), StringComparison.OrdinalIgnoreCase))
+        {
+            if (cita.Cliente.UsuarioId != usuarioId)
+                throw new UnauthorizedAccessException("No tienes permiso para calificar esta cita.");
+
+            rolAutor = RolUsuario.Cliente;
+            evaluadoUsuarioId = cita.Operador.UsuarioId;
+        }
+        else if (string.Equals(rol, nameof(RolUsuario.Operador), StringComparison.OrdinalIgnoreCase))
+        {
+            if (cita.Operador.UsuarioId != usuarioId)
+                throw new UnauthorizedAccessException("No tienes permiso para calificar esta cita.");
+
+            rolAutor = RolUsuario.Operador;
+            evaluadoUsuarioId = cita.Cliente.UsuarioId;
+        }
+        else
+        {
+            throw new UnauthorizedAccessException("Rol no autorizado para calificar servicios.");
+        }
+
+        if (cita.Calificaciones.Any(c => c.AutorUsuarioId == usuarioId))
+            throw new InvalidOperationException("Ya registraste una calificación para este servicio.");
+
+        string? comentarioLimpio = string.IsNullOrWhiteSpace(dto.Comentario) ? null : dto.Comentario.Trim();
+        if (comentarioLimpio != null)
+        {
+            var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClaveMaximoLongitudTextoCampo]);
+            int maxLongitud = ObtenerEnteroObligatorio(parametros, ClaveMaximoLongitudTextoCampo);
+            if (comentarioLimpio.Length > maxLongitud)
+                throw new ArgumentException($"El comentario excede la longitud máxima permitida ({maxLongitud} caracteres).");
+        }
+
+        var calificacion = new CitaCalificacion
+        {
+            CitaId = cita.Id,
+            AutorUsuarioId = usuarioId,
+            EvaluadoUsuarioId = evaluadoUsuarioId,
+            RolAutor = rolAutor,
+            Puntaje = dto.Puntaje,
+            Comentario = comentarioLimpio,
+            FechaCreacionUtc = DateTime.UtcNow
+        };
+
+        await _repository.CrearCalificacionAsync(calificacion);
+        return calificacion;
+    }
+
+    private async Task<int> ObtenerPorcentajePenalizacionAsync()
+    {
+        var parametros = await _repository.ObtenerParametrosActivosPorClavesAsync([ClavePorcentajePenalizacion]);
+        int porcentaje = ObtenerEnteroObligatorio(parametros, ClavePorcentajePenalizacion);
+        if (porcentaje < 0 || porcentaje > 100)
+            throw new InvalidOperationException($"El parámetro '{ClavePorcentajePenalizacion}' tiene un porcentaje inválido ({porcentaje}).");
+        return porcentaje;
+    }
+
+    private async Task AplicarExpiracionVentanaEnMemoriaYBdAsync(Cita cita, int porcentajePenalizacion)
+    {
+        int penalizacion = (int)Math.Round(
+            cita.PrecioTotal * (porcentajePenalizacion / 100.0m),
+            MidpointRounding.AwayFromZero
+        );
+        int reembolso = cita.PrecioTotal - penalizacion;
+
+        await _repository.ExpirarConfirmacionLlegadaAtomicamenteAsync(cita.Id, penalizacion, reembolso);
+
+        cita.Estado = EstadoCita.Cancelada;
+        cita.MotivoCancelacion = "NO_CONFIRMACION_LLEGADA";
+        cita.TieneDiscrepanciaHorario = true;
+        cita.MontoPenalizacion = penalizacion;
+        cita.MontoReembolso = reembolso;
+    }
+
+    private static CitaResumenDto MapearResumen(Cita cita, int usuarioActualId) => new(
         CitaId: cita.Id,
         EstadoId: (int)cita.Estado,
         Estado: cita.Estado.ToString(),
@@ -502,7 +761,16 @@ public class CitaService
         OperadorNombre: cita.Operador?.Usuario.NombreCompleto,
         OperadorTelefono: cita.Operador?.Usuario.Telefono,
         ClienteNombre: cita.Cliente.Usuario.NombreCompleto,
-        ClienteTelefono: cita.Cliente.Usuario.Telefono
+        ClienteTelefono: cita.Cliente.Usuario.Telefono,
+        FechaLlegadaOperadorUtc: cita.FechaLlegadaOperadorUtc,
+        FechaLimiteConfirmacionUtc: cita.FechaLimiteConfirmacionUtc,
+        FechaConfirmacionClienteUtc: cita.FechaConfirmacionClienteUtc,
+        FechaFinalizacionUtc: cita.FechaFinalizacionUtc,
+        TieneDiscrepanciaHorario: cita.TieneDiscrepanciaHorario,
+        MotivoCancelacion: cita.MotivoCancelacion,
+        MontoPenalizacion: cita.MontoPenalizacion,
+        MontoReembolso: cita.MontoReembolso,
+        YaCalificadaPorUsuario: cita.Calificaciones.Any(c => c.AutorUsuarioId == usuarioActualId)
     );
 
     private static double CalcularDistanciaKm(double lat1, double lon1, double lat2, double lon2)

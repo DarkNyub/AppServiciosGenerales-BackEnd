@@ -410,6 +410,18 @@ namespace API.Migrations
                     b.Property<DateTime?>("FechaAceptacionLey1581Utc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("FechaConfirmacionClienteUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaFinalizacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaLimiteConfirmacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaLlegadaOperadorUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("FechaProgramada")
                         .HasColumnType("timestamp with time zone");
 
@@ -437,6 +449,15 @@ namespace API.Migrations
                     b.Property<int?>("MedioPagoId")
                         .HasColumnType("integer");
 
+                    b.Property<int>("MontoPenalizacion")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MontoReembolso")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MotivoCancelacion")
+                        .HasColumnType("text");
+
                     b.Property<int?>("OperadorId")
                         .HasColumnType("integer");
 
@@ -446,6 +467,9 @@ namespace API.Migrations
 
                     b.Property<int>("PrecioTotal")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("TieneDiscrepanciaHorario")
+                        .HasColumnType("boolean");
 
                     b.HasKey("Id");
 
@@ -462,6 +486,47 @@ namespace API.Migrations
                     b.HasIndex("OperadorId");
 
                     b.ToTable("Citas");
+                });
+
+            modelBuilder.Entity("API.Features.Citas.CitaCalificacion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AutorUsuarioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CitaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Comentario")
+                        .HasColumnType("text");
+
+                    b.Property<int>("EvaluadoUsuarioId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("FechaCreacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Puntaje")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RolAutor")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AutorUsuarioId");
+
+                    b.HasIndex("EvaluadoUsuarioId");
+
+                    b.HasIndex("CitaId", "AutorUsuarioId")
+                        .IsUnique();
+
+                    b.ToTable("CitaCalificaciones");
                 });
 
             modelBuilder.Entity("API.Features.Citas.CitaRespuestaCampo", b =>
@@ -760,6 +825,33 @@ namespace API.Migrations
                     b.Navigation("Operador");
                 });
 
+            modelBuilder.Entity("API.Features.Citas.CitaCalificacion", b =>
+                {
+                    b.HasOne("API.Features.Usuarios.Usuario", "AutorUsuario")
+                        .WithMany()
+                        .HasForeignKey("AutorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("API.Features.Citas.Cita", "Cita")
+                        .WithMany("Calificaciones")
+                        .HasForeignKey("CitaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("API.Features.Usuarios.Usuario", "EvaluadoUsuario")
+                        .WithMany()
+                        .HasForeignKey("EvaluadoUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AutorUsuario");
+
+                    b.Navigation("Cita");
+
+                    b.Navigation("EvaluadoUsuario");
+                });
+
             modelBuilder.Entity("API.Features.Citas.CitaRespuestaCampo", b =>
                 {
                     b.HasOne("API.Features.Catalogos.CampoActividad", "CampoActividad")
@@ -875,6 +967,8 @@ namespace API.Migrations
 
             modelBuilder.Entity("API.Features.Citas.Cita", b =>
                 {
+                    b.Navigation("Calificaciones");
+
                     b.Navigation("RespuestasCampos");
                 });
 

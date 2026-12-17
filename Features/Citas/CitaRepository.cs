@@ -7,11 +7,11 @@ using Microsoft.EntityFrameworkCore;
 namespace API.Features.Citas;
 
 /// <summary>
-/// Gestiona el acceso a datos de Citas, matching geográfico, bloqueo atómico y respuestas protegidas en PostgreSQL.
+/// Gestiona el acceso a datos de Citas, matching geográfico, bloqueo atómico, expiración UTC, cierres y calificaciones.
 /// </summary>
 /// <remarks>
-/// Flujo: Cotización, solicitud única/recurrente, matching atómico, bandejas, respuestas Ley 1581, cancelación y cierre.
-/// Reglas: Ejecuta asignación atómica condicional en BD (ExecuteUpdateAsync) para impedir doble asignación concurrente.
+/// Flujo: Ciclo de vida completo de una Cita en PostgreSQL.
+/// Reglas: Ejecuta asignación y expiración de ventana de llegada de forma atómica condicional (ExecuteUpdateAsync).
 /// </remarks>
 public class CitaRepository
 {
@@ -40,6 +40,15 @@ public class CitaRepository
                 .ThenInclude(cl => cl.Usuario)
             .Include(c => c.Operador)
                 .ThenInclude(op => op!.Usuario)
+            .Include(c => c.Calificaciones)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == id);
+
+    public async Task<Cita?> ObtenerParaCalificacionPorIdAsync(int id) =>
+        await _context.Citas
+            .Include(c => c.Cliente)
+            .Include(c => c.Operador)
+            .Include(c => c.Calificaciones)
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == id);
 
@@ -90,6 +99,7 @@ public class CitaRepository
                 .ThenInclude(cl => cl.Usuario)
             .Include(c => c.Operador)
                 .ThenInclude(op => op!.Usuario)
+            .Include(c => c.Calificaciones)
             .AsNoTracking()
             .Where(c => c.ClienteId == clienteId)
             .OrderByDescending(c => c.FechaProgramada)
@@ -104,6 +114,7 @@ public class CitaRepository
                 .ThenInclude(cl => cl.Usuario)
             .Include(c => c.Operador)
                 .ThenInclude(op => op!.Usuario)
+            .Include(c => c.Calificaciones)
             .AsNoTracking()
             .Where(c => c.OperadorId == operadorId)
             .OrderByDescending(c => c.FechaProgramada)
@@ -119,6 +130,23 @@ public class CitaRepository
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(c => c.OperadorId, operadorId)
                 .SetProperty(c => c.Estado, EstadoCita.Asignada));
+
+    /// <summary>
+    /// Cancela atómicamente una Cita en estado EnSitio cuando venció su ventana UTC de confirmación.
+    /// </summary>
+    /// <returns>1 si se aplicó la cancelación por vencimiento; 0 si ya había cambiado de estado.</returns>
+    public async Task<int> ExpirarConfirmacionLlegadaAtomicamenteAsync(
+        int citaId,
+        int montoPenalizacion,
+        int montoReembolso) =>
+        await _context.Citas
+            .Where(c => c.Id == citaId && c.Estado == EstadoCita.EnSitio)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(c => c.Estado, EstadoCita.Cancelada)
+                .SetProperty(c => c.MotivoCancelacion, "NO_CONFIRMACION_LLEGADA")
+                .SetProperty(c => c.TieneDiscrepanciaHorario, true)
+                .SetProperty(c => c.MontoPenalizacion, montoPenalizacion)
+                .SetProperty(c => c.MontoReembolso, montoReembolso));
 
     public async Task<Actividad?> ObtenerActividadActivaAsync(int actividadId) =>
         await _context.Actividades
@@ -165,6 +193,21 @@ public class CitaRepository
     public async Task ActualizarAsync(Cita cita)
     {
         _context.Citas.Update(cita);
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task FinalizarConRespuestasAsync(Cita cita, List<CitaRespuestaCampo> respuestasCierre)
+    {
+        if (respuestasCierre.Count > 0)
+            _context.CitaRespuestasCampos.AddRange(respuestasCierre);
+
+        _context.Citas.Update(cita);
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task CrearCalificacionAsync(CitaCalificacion calificacion)
+    {
+        _context.CitaCalificaciones.Add(calificacion);
         await _context.SaveChangesAsync();
     }
 

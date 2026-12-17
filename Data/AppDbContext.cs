@@ -10,7 +10,7 @@ namespace API.Data;
 /// </summary>
 /// <remarks>
 /// Flujo: Persistencia transaccional, catálogos dinámicos y parámetros operativos del Backend Central.
-/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas, formularios, parámetros y correo).
+/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas, formularios, calificaciones, parámetros y correo).
 /// </remarks>
 public class AppDbContext : DbContext
 {
@@ -37,6 +37,7 @@ public class AppDbContext : DbContext
     // Transaccional
     public DbSet<Cita> Citas => Set<Cita>();
     public DbSet<CitaRespuestaCampo> CitaRespuestasCampos => Set<CitaRespuestaCampo>();
+    public DbSet<CitaCalificacion> CitaCalificaciones => Set<CitaCalificacion>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -79,6 +80,21 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CitaRespuestaCampo>()
             .HasIndex(r => new { r.CitaId, r.CampoActividadId })
             .IsUnique();
+
+        // Calificación bidireccional única por autor y cita (Cliente -> Operador y Operador -> Cliente)
+        modelBuilder.Entity<CitaCalificacion>()
+            .HasIndex(c => new { c.CitaId, c.AutorUsuarioId })
+            .IsUnique();
+
+        modelBuilder.Entity<CitaCalificacion>()
+            .HasOne(c => c.AutorUsuario)
+            .WithMany()
+            .HasForeignKey(c => c.AutorUsuarioId);
+
+        modelBuilder.Entity<CitaCalificacion>()
+            .HasOne(c => c.EvaluadoUsuario)
+            .WithMany()
+            .HasForeignKey(c => c.EvaluadoUsuarioId);
 
         // Índice para localizar rápidamente sesiones hermanas en cancelaciones recurrentes
         modelBuilder.Entity<Cita>()

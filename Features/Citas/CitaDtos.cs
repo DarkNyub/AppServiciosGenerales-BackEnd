@@ -89,11 +89,11 @@ public record CitaDisponibleDto(
 );
 
 /// <summary>
-/// Resumen operativo de una Cita para las bandejas de Cliente y Operador y el seguimiento en vivo.
+/// Resumen operativo completo de una Cita para bandejas, seguimiento en vivo y ventana de confirmación UTC.
 /// </summary>
 /// <remarks>
 /// Flujo: GET /api/Citas/mis-citas y GET /api/Citas/{id}.
-/// Reglas: Solo se entrega a los titulares autorizados y nunca mezcla respuestas sensibles Ley 1581.
+/// Reglas: Solo se entrega a titulares autorizados, expone fechas UTC del servidor y nunca mezcla respuestas sensibles Ley 1581.
 /// </remarks>
 public record CitaResumenDto(
     int CitaId,
@@ -116,7 +116,16 @@ public record CitaResumenDto(
     string? OperadorNombre,
     string? OperadorTelefono,
     string? ClienteNombre,
-    string? ClienteTelefono
+    string? ClienteTelefono,
+    DateTime? FechaLlegadaOperadorUtc,
+    DateTime? FechaLimiteConfirmacionUtc,
+    DateTime? FechaConfirmacionClienteUtc,
+    DateTime? FechaFinalizacionUtc,
+    bool TieneDiscrepanciaHorario,
+    string? MotivoCancelacion,
+    int MontoPenalizacion,
+    int MontoReembolso,
+    bool YaCalificadaPorUsuario
 );
 
 /// <summary>
@@ -147,6 +156,43 @@ public record RespuestaCancelacionDto(
     string Mensaje,
     List<int> CitasCanceladasIds,
     int CantidadCanceladas
+);
+
+/// <summary>
+/// Respuesta al reportar llegada del prestador con la ventana límite UTC calculada en servidor.
+/// </summary>
+public record RespuestaLlegadaDto(
+    string Mensaje,
+    int CitaId,
+    DateTime FechaLlegadaOperadorUtc,
+    DateTime FechaLimiteConfirmacionUtc,
+    int VentanaConfirmacionMinutos
+);
+
+/// <summary>
+/// Entrada opcional para enviar las respuestas del formulario dinámico etapa Cierre al finalizar la Cita.
+/// </summary>
+public record FinalizarCitaDto(
+    List<RespuestaCampoInputDto>? RespuestasCampos = null
+);
+
+/// <summary>
+/// Entrada para emitir la calificación bidireccional (Cliente <-> Operador) tras finalizar una Cita.
+/// </summary>
+public record CalificarCitaDto(
+    int Puntaje,
+    string? Comentario = null
+);
+
+/// <summary>
+/// Confirmación de registro de calificación bidireccional.
+/// </summary>
+public record RespuestaCalificacionDto(
+    string Mensaje,
+    int CalificacionId,
+    int CitaId,
+    int Puntaje,
+    DateTime FechaCreacionUtc
 );
 
 public record RespuestaCitaDto(

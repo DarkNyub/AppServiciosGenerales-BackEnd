@@ -5,11 +5,11 @@ using Microsoft.AspNetCore.Mvc;
 namespace API.Features.Citas;
 
 /// <summary>
-/// Expone los endpoints protegidos para cotizar, solicitar, consultar ofertas/bandejas, asignar atómicamente y operar Citas.
+/// Expone los endpoints protegidos del ciclo de vida completo de Citas: cotizar, solicitar, matching, llegada UTC, cierre y calificación.
 /// </summary>
 /// <remarks>
 /// Flujo: Operación completa de servicios entre App Cliente y App Prestador.
-/// Reglas: Extrae siempre UsuarioId/Rol del JWT, blinda datos sensibles (Ley 1581) y evita doble asignación concurrente.
+/// Reglas: Extrae siempre UsuarioId/Rol del JWT, blinda datos sensibles (Ley 1581) y evita concurrencia en asignación/expiración.
 /// </remarks>
 [Authorize]
 [ApiController]
@@ -126,7 +126,7 @@ public class CitasController : ControllerBase
     }
 
     /// <summary>
-    /// Devuelve el estado y detalle operativo de una Cita validando titularidad (Anti-IDOR).
+    /// Devuelve el estado y detalle operativo de una Cita validando titularidad (Anti-IDOR) y ventana UTC.
     /// </summary>
     [Authorize(Roles = "Cliente,Operador,Administrador")]
     [HttpGet("{id:int}")]
@@ -260,17 +260,17 @@ public class CitasController : ControllerBase
     }
 
     /// <summary>
-    /// Marca la Cita como finalizada únicamente si la solicita el operador asignado en estado operativo válido.
+    /// Registra la llegada del operador al sitio y abre la ventana parametrizada UTC de confirmación para el cliente.
     /// </summary>
     [Authorize(Roles = "Operador")]
-    [HttpPut("{id:int}/finalizar")]
-    public async Task<IActionResult> FinalizarCita(int id)
+    [HttpPut("{id:int}/llegada")]
+    public async Task<IActionResult> ReportarLlegada(int id)
     {
         try
         {
             var usuarioId = ObtenerUsuarioIdDelToken();
-            await _citaService.FinalizarCitaAsync(id, usuarioId);
-            return Ok(new RespuestaCitaDto("Servicio finalizado exitosamente. Listo para auditoría y cobro."));
+            var respuesta = await _citaService.ReportarLlegadaOperadorAsync(id, usuarioId);
+            return Ok(respuesta);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -279,6 +279,103 @@ public class CitasController : ControllerBase
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { Mensaje = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { Mensaje = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Confirma la llegada del operador dentro de la ventana UTC o aplica cancelación automática con penalización si venció.
+    /// </summary>
+    [Authorize(Roles = "Cliente")]
+    [HttpPut("{id:int}/confirmar-llegada")]
+    public async Task<IActionResult> ConfirmarLlegada(int id)
+    {
+        try
+        {
+            var usuarioId = ObtenerUsuarioIdDelToken();
+            var mensaje = await _citaService.ConfirmarLlegadaClienteAsync(id, usuarioId);
+            return Ok(new RespuestaCitaDto(mensaje, id));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { Mensaje = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { Mensaje = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { Mensaje = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Finaliza una Cita en curso validando y persistiendo los campos dinámicos de etapa Cierre.
+    /// </summary>
+    [Authorize(Roles = "Operador")]
+    [HttpPut("{id:int}/finalizar")]
+    public async Task<IActionResult> FinalizarCita(int id, [FromBody] FinalizarCitaDto? dto = null)
+    {
+        try
+        {
+            var usuarioId = ObtenerUsuarioIdDelToken();
+            await _citaService.FinalizarCitaAsync(id, usuarioId, dto);
+            return Ok(new RespuestaCitaDto("Servicio finalizado exitosamente. Listo para auditoría, calificación y liquidación.", id));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { Mensaje = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { Mensaje = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { Mensaje = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Registra la calificación bidireccional (1..5) y comentario de Cliente u Operador sobre una Cita finalizada.
+    /// </summary>
+    [Authorize(Roles = "Cliente,Operador")]
+    [HttpPost("{id:int}/calificar")]
+    public async Task<IActionResult> CalificarCita(int id, [FromBody] CalificarCitaDto dto)
+    {
+        try
+        {
+            var usuarioId = ObtenerUsuarioIdDelToken();
+            var rol = ObtenerRolDelToken();
+            var calificacion = await _citaService.CalificarCitaAsync(id, usuarioId, rol, dto);
+
+            return Ok(new RespuestaCalificacionDto(
+                Mensaje: "Calificación registrada correctamente.",
+                CalificacionId: calificacion.Id,
+                CitaId: calificacion.CitaId,
+                Puntaje: calificacion.Puntaje,
+                FechaCreacionUtc: calificacion.FechaCreacionUtc
+            ));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { Mensaje = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { Mensaje = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
