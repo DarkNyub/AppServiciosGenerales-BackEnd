@@ -1,3 +1,5 @@
+using API.Shared.Enums;
+
 namespace API.Features.Catalogos;
 
 // --- DTOs DE RESPUESTA (LO QUE RECIBE FLUTTER) ---
@@ -31,6 +33,22 @@ public record TarifaActividadCiudadDto(
     bool Activo
 );
 
+/// <summary>
+/// Campo configurable activo que Flutter renderiza dinámicamente para una Actividad.
+/// </summary>
+public record CampoActividadDto(
+    int Id,
+    int ActividadId,
+    EtapaFormulario Etapa,
+    string Clave,
+    string Etiqueta,
+    string TipoDato,
+    string? OpcionesJson,
+    bool Requerido,
+    bool EsDatoSensible,
+    int Orden
+);
+
 // --- DTOs DE CREACIÓN / ADMINISTRACIÓN ---
 public record CrearCategoriaDto(string Nombre, string? ImagenUrl);
 public record CrearActividadDto(string Nombre, int CategoriaId, int PrecioBase, bool RequiereEquipo, string? ImagenUrl);
@@ -41,6 +59,21 @@ public record GuardarTarifaActividadCiudadDto(
     int CiudadId,
     int PrecioBase,
     string RecargosJson = "[]",
+    bool Activo = true
+);
+
+/// <summary>
+/// Entrada administrativa para crear o actualizar un campo configurable de una Actividad.
+/// </summary>
+public record GuardarCampoActividadDto(
+    EtapaFormulario Etapa,
+    string Clave,
+    string Etiqueta,
+    string TipoDato,
+    string? OpcionesJson = null,
+    bool Requerido = false,
+    bool EsDatoSensible = false,
+    int Orden = 0,
     bool Activo = true
 );
 

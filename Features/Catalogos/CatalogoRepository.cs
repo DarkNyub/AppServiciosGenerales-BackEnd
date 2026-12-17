@@ -1,4 +1,5 @@
 using API.Data;
+using API.Shared.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace API.Features.Catalogos;
@@ -7,7 +8,7 @@ namespace API.Features.Catalogos;
 /// Gestiona la persistencia y consulta de catálogos dinámicos activos en PostgreSQL.
 /// </summary>
 /// <remarks>
-/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Ciudades, Tarifas, Transporte y Medios de Pago).
+/// Flujo: Catálogos del ecosistema (Categorías, Actividades, Campos dinámicos, Ciudades, Tarifas, Transporte y Medios de Pago).
 /// Reglas: Filtra registros activos desde BD bajo principio OCP multi-vertical y multi-ciudad.
 /// </remarks>
 public class CatalogoRepository
@@ -47,6 +48,37 @@ public class CatalogoRepository
     public async Task<TarifaActividadCiudad?> ObtenerTarifaAsync(int actividadId, int ciudadId) =>
         await _context.TarifasActividadCiudad
             .FirstOrDefaultAsync(t => t.ActividadId == actividadId && t.CiudadId == ciudadId);
+
+    // --- CAMPOS CONFIGURABLES POR ACTIVIDAD (OCP / LEY 1581) ---
+    public async Task<List<CampoActividad>> ObtenerCamposPorActividadAsync(int actividadId, EtapaFormulario? etapa = null)
+    {
+        var query = _context.CamposActividad
+            .AsNoTracking()
+            .Where(c => c.ActividadId == actividadId && c.Activo);
+
+        if (etapa.HasValue)
+            query = query.Where(c => c.Etapa == etapa.Value);
+
+        return await query
+            .OrderBy(c => c.Etapa)
+            .ThenBy(c => c.Orden)
+            .ThenBy(c => c.Id)
+            .ToListAsync();
+    }
+
+    public async Task<CampoActividad?> ObtenerCampoActividadAsync(int actividadId, EtapaFormulario etapa, string clave) =>
+        await _context.CamposActividad
+            .FirstOrDefaultAsync(c => c.ActividadId == actividadId && c.Etapa == etapa && c.Clave == clave);
+
+    public async Task GuardarCampoActividadAsync(CampoActividad campo, bool esNuevo)
+    {
+        if (esNuevo)
+            _context.CamposActividad.Add(campo);
+        else
+            _context.CamposActividad.Update(campo);
+
+        await _context.SaveChangesAsync();
+    }
 
     // --- ESCRITURAS (POST / UPSERT) ---
     public async Task CrearCategoriaAsync(Categoria categoria)

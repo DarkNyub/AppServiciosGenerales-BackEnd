@@ -1,16 +1,17 @@
 using API.Data;
 using API.Features.Catalogos;
 using API.Features.Usuarios;
+using API.Shared.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace API.Features.Citas;
 
 /// <summary>
-/// Gestiona el acceso a datos de Citas, ciudades activas y tarifas configuradas en PostgreSQL.
+/// Gestiona el acceso a datos de Citas, tarifas, campos dinámicos y respuestas protegidas en PostgreSQL.
 /// </summary>
 /// <remarks>
-/// Flujo: Cotización, solicitud, asignación y cierre de servicios.
-/// Reglas: Consulta únicamente actividades, ciudades, tarifas y medios de pago activos en PostgreSQL.
+/// Flujo: Cotización, solicitud única/recurrente, consulta de respuestas Ley 1581, cancelación, asignación y cierre.
+/// Reglas: Consulta únicamente catálogos activos y persiste lotes recurrentes de forma transaccional.
 /// </remarks>
 public class CitaRepository
 {
@@ -24,10 +25,40 @@ public class CitaRepository
     public async Task<Cita?> ObtenerPorIdAsync(int id) =>
         await _context.Citas.FindAsync(id);
 
+    public async Task<Cita?> ObtenerConRespuestasPorIdAsync(int id) =>
+        await _context.Citas
+            .Include(c => c.RespuestasCampos)
+                .ThenInclude(r => r.CampoActividad)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == id);
+
+    public async Task<List<Cita>> ObtenerSubsecuentesCancelablesAsync(
+        Guid grupoRecurrenciaId,
+        int clienteId,
+        DateTime desdeFechaUtc) =>
+        await _context.Citas
+            .Where(c =>
+                c.GrupoRecurrenciaId == grupoRecurrenciaId &&
+                c.ClienteId == clienteId &&
+                c.FechaProgramada >= desdeFechaUtc &&
+                (c.Estado == EstadoCita.Pendiente || c.Estado == EstadoCita.Asignada))
+            .OrderBy(c => c.FechaProgramada)
+            .ToListAsync();
+
     public async Task<Actividad?> ObtenerActividadActivaAsync(int actividadId) =>
         await _context.Actividades
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == actividadId && a.Activo);
+
+    public async Task<List<CampoActividad>> ObtenerCamposActivosPorActividadYEtapaAsync(
+        int actividadId,
+        EtapaFormulario etapa) =>
+        await _context.CamposActividad
+            .AsNoTracking()
+            .Where(c => c.ActividadId == actividadId && c.Etapa == etapa && c.Activo)
+            .OrderBy(c => c.Orden)
+            .ThenBy(c => c.Id)
+            .ToListAsync();
 
     public async Task<Ciudad?> ObtenerCiudadActivaPorIdAsync(int ciudadId) =>
         await _context.Ciudades
@@ -50,9 +81,9 @@ public class CitaRepository
     public async Task<bool> ExisteMedioPagoActivoAsync(int medioPagoId) =>
         await _context.MediosPago.AnyAsync(m => m.Id == medioPagoId && m.Activo);
 
-    public async Task CrearAsync(Cita cita)
+    public async Task CrearMultiplesAsync(List<Cita> citas)
     {
-        _context.Citas.Add(cita);
+        _context.Citas.AddRange(citas);
         await _context.SaveChangesAsync();
     }
 
@@ -61,6 +92,9 @@ public class CitaRepository
         _context.Citas.Update(cita);
         await _context.SaveChangesAsync();
     }
+
+    public async Task GuardarCambiosAsync() =>
+        await _context.SaveChangesAsync();
 
     public async Task<int?> ObtenerClienteIdPorUsuarioIdAsync(int usuarioId)
     {

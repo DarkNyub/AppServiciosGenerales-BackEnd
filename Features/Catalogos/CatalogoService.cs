@@ -1,16 +1,22 @@
 using System.Text.Json;
+using API.Shared.Enums;
 
 namespace API.Features.Catalogos;
 
 /// <summary>
-/// Orquesta la creación y administración de catálogos dinámicos y tarifas por ciudad.
+/// Orquesta la creación y administración de catálogos dinámicos, tarifas y campos de formulario.
 /// </summary>
 /// <remarks>
 /// Flujo: Administración de catálogos (OCP).
-/// Reglas: Valida integridad de RecargosJson y habilita nuevos verticales o ciudades sin recompilar.
+/// Reglas: Valida integridad de RecargosJson/OpcionesJson y habilita nuevos verticales o formularios sin recompilar.
 /// </remarks>
 public class CatalogoService
 {
+    private static readonly HashSet<string> TiposDatoPermitidos = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TEXTO", "NUMERO", "BOOLEANO", "SELECCION", "FECHA"
+    };
+
     private readonly CatalogoRepository _repository;
 
     public CatalogoService(CatalogoRepository repository)
@@ -101,6 +107,84 @@ public class CatalogoService
         existente.RecargosJson = recargosJson;
         existente.Activo = dto.Activo;
         await _repository.GuardarTarifaAsync(existente, esNueva: false);
+        return existente;
+    }
+
+    /// <summary>
+    /// Crea o actualiza un campo configurable de formulario para una Actividad activa.
+    /// </summary>
+    /// <remarks>
+    /// Flujo: Parametrización de formularios de solicitud y cierre (OCP / Ley 1581).
+    /// Reglas: Valida TipoDato permitido, exige arreglo JSON no vacío en SELECCION y normaliza Clave.
+    /// </remarks>
+    public async Task<CampoActividad> GuardarCampoActividadAsync(int actividadId, GuardarCampoActividadDto dto)
+    {
+        if (!await _repository.ExisteActividadActivaAsync(actividadId))
+            throw new ArgumentException("La actividad indicada no existe o está inactiva.");
+
+        if (!Enum.IsDefined(dto.Etapa))
+            throw new ArgumentException("La etapa del formulario no es válida.");
+
+        var clave = dto.Clave.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(clave))
+            throw new ArgumentException("La clave técnica del campo es obligatoria.");
+
+        var etiqueta = dto.Etiqueta.Trim();
+        if (string.IsNullOrWhiteSpace(etiqueta))
+            throw new ArgumentException("La etiqueta visible del campo es obligatoria.");
+
+        var tipoDato = dto.TipoDato.Trim().ToUpperInvariant();
+        if (!TiposDatoPermitidos.Contains(tipoDato))
+            throw new ArgumentException("TipoDato inválido. Valores permitidos: TEXTO, NUMERO, BOOLEANO, SELECCION, FECHA.");
+
+        string? opcionesJson = null;
+        if (tipoDato == "SELECCION")
+        {
+            if (string.IsNullOrWhiteSpace(dto.OpcionesJson))
+                throw new ArgumentException("Los campos tipo SELECCION requieren OpcionesJson con al menos una opción.");
+
+            try
+            {
+                var opciones = JsonSerializer.Deserialize<List<string>>(dto.OpcionesJson);
+                if (opciones == null || opciones.Count == 0 || opciones.Any(string.IsNullOrWhiteSpace))
+                    throw new ArgumentException("OpcionesJson debe ser un arreglo JSON de textos no vacíos.");
+
+                opcionesJson = JsonSerializer.Serialize(opciones.Select(o => o.Trim()).Distinct().ToList());
+            }
+            catch (JsonException)
+            {
+                throw new ArgumentException("OpcionesJson no tiene un formato JSON válido.");
+            }
+        }
+
+        var existente = await _repository.ObtenerCampoActividadAsync(actividadId, dto.Etapa, clave);
+        if (existente == null)
+        {
+            var nuevo = new CampoActividad
+            {
+                ActividadId = actividadId,
+                Etapa = dto.Etapa,
+                Clave = clave,
+                Etiqueta = etiqueta,
+                TipoDato = tipoDato,
+                OpcionesJson = opcionesJson,
+                Requerido = dto.Requerido,
+                EsDatoSensible = dto.EsDatoSensible,
+                Orden = dto.Orden,
+                Activo = dto.Activo
+            };
+            await _repository.GuardarCampoActividadAsync(nuevo, esNuevo: true);
+            return nuevo;
+        }
+
+        existente.Etiqueta = etiqueta;
+        existente.TipoDato = tipoDato;
+        existente.OpcionesJson = opcionesJson;
+        existente.Requerido = dto.Requerido;
+        existente.EsDatoSensible = dto.EsDatoSensible;
+        existente.Orden = dto.Orden;
+        existente.Activo = dto.Activo;
+        await _repository.GuardarCampoActividadAsync(existente, esNuevo: false);
         return existente;
     }
 

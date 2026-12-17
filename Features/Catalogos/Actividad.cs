@@ -24,4 +24,5 @@ public class Actividad
 
     public ICollection<OperadorActividad> OperadorActividades { get; set; } = new List<OperadorActividad>();
     public ICollection<TarifaActividadCiudad> TarifasPorCiudad { get; set; } = new List<TarifaActividadCiudad>();
+    public ICollection<CampoActividad> CamposFormulario { get; set; } = new List<CampoActividad>();
 }

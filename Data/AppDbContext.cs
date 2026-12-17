@@ -10,7 +10,7 @@ namespace API.Data;
 /// </summary>
 /// <remarks>
 /// Flujo: Persistencia transaccional y catálogos dinámicos del Backend Central.
-/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas y correo).
+/// Reglas: Desactiva borrados en cascada (Restrict) y configura claves únicas (DIVIPOLA, tarifas, formularios y correo).
 /// </remarks>
 public class AppDbContext : DbContext
 {
@@ -24,6 +24,7 @@ public class AppDbContext : DbContext
     public DbSet<Categoria> Categorias => Set<Categoria>();
     public DbSet<Actividad> Actividades => Set<Actividad>();
     public DbSet<TarifaActividadCiudad> TarifasActividadCiudad => Set<TarifaActividadCiudad>();
+    public DbSet<CampoActividad> CamposActividad => Set<CampoActividad>();
     public DbSet<MedioPago> MediosPago => Set<MedioPago>();
 
     // Usuarios
@@ -34,6 +35,7 @@ public class AppDbContext : DbContext
 
     // Transaccional
     public DbSet<Cita> Citas => Set<Cita>();
+    public DbSet<CitaRespuestaCampo> CitaRespuestasCampos => Set<CitaRespuestaCampo>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,6 +63,20 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TarifaActividadCiudad>()
             .HasIndex(t => new { t.ActividadId, t.CiudadId })
             .IsUnique();
+
+        // Campos dinámicos únicos por Actividad + Etapa + Clave
+        modelBuilder.Entity<CampoActividad>()
+            .HasIndex(c => new { c.ActividadId, c.Etapa, c.Clave })
+            .IsUnique();
+
+        // Una sola respuesta por campo configurable dentro de cada Cita
+        modelBuilder.Entity<CitaRespuestaCampo>()
+            .HasIndex(r => new { r.CitaId, r.CampoActividadId })
+            .IsUnique();
+
+        // Índice para localizar rápidamente sesiones hermanas en cancelaciones recurrentes
+        modelBuilder.Entity<Cita>()
+            .HasIndex(c => c.GrupoRecurrenciaId);
 
         // Relación muchos-a-muchos Operador <-> Actividad
         modelBuilder.Entity<OperadorActividad>()

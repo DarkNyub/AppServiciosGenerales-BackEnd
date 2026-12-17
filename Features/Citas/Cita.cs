@@ -10,7 +10,7 @@ namespace API.Features.Citas;
 /// </summary>
 /// <remarks>
 /// Flujo: Ciclo de vida completo del servicio desde solicitud hasta cierre y liquidación.
-/// Reglas: Todos los recargos viven en PrecioServicio (jsonb) y su suma cuadra exactamente con PrecioTotal (int COP).
+/// Reglas: Desglose JSONB == PrecioTotal (COP), timestamps UTC, recurrencia cita por cita y trazabilidad Ley 1581.
 /// </remarks>
 public class Cita
 {
@@ -36,6 +36,17 @@ public class Cita
 
     public EstadoCita Estado { get; set; } = EstadoCita.Pendiente;
 
+    // --- RECURRENCIA CITA POR CITA (MÁX. 2 SEMANAS) ---
+    /// <summary>Identificador compartido entre citas independientes creadas en una misma solicitud recurrente.</summary>
+    public Guid? GrupoRecurrenciaId { get; set; }
+
+    /// <summary>Posición secuencial de esta sesión dentro del grupo recurrente (1, 2, 3...).</summary>
+    public int? IndiceRecurrencia { get; set; }
+
+    // --- TRAZABILIDAD LEY 1581 / HABEAS DATA ---
+    /// <summary>Fecha UTC en que el cliente autorizó el tratamiento de datos sensibles al solicitar la cita.</summary>
+    public DateTime? FechaAceptacionLey1581Utc { get; set; }
+
     // --- DATOS GEOGRÁFICOS DEL SERVICIO (DESTINO) ---
     public string DireccionServicio { get; set; } = string.Empty;
     public double LatitudServicio { get; set; }
@@ -56,4 +67,7 @@ public class Cita
     /// Total final exacto a cobrar en pesos colombianos (COP). Debe cuadrar con la suma de PrecioServicio.
     /// </summary>
     public int PrecioTotal { get; set; }
+
+    // --- RESPUESTAS DE FORMULARIOS DINÁMICOS ---
+    public ICollection<CitaRespuestaCampo> RespuestasCampos { get; set; } = new List<CitaRespuestaCampo>();
 }

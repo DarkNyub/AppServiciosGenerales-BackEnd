@@ -56,6 +56,55 @@ namespace API.Migrations
                     b.ToTable("Actividades");
                 });
 
+            modelBuilder.Entity("API.Features.Catalogos.CampoActividad", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActividadId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Clave")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("EsDatoSensible")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Etapa")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Etiqueta")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OpcionesJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Requerido")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("TipoDato")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActividadId", "Etapa", "Clave")
+                        .IsUnique();
+
+                    b.ToTable("CamposActividad");
+                });
+
             modelBuilder.Entity("API.Features.Catalogos.Categoria", b =>
                 {
                     b.Property<int>("Id")
@@ -311,11 +360,20 @@ namespace API.Migrations
                     b.Property<int>("Estado")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("FechaAceptacionLey1581Utc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("FechaProgramada")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime>("FechaSolicitud")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("GrupoRecurrenciaId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("IndiceRecurrencia")
+                        .HasColumnType("integer");
 
                     b.Property<double>("LatitudServicio")
                         .HasColumnType("double precision");
@@ -350,11 +408,47 @@ namespace API.Migrations
 
                     b.HasIndex("ClienteId");
 
+                    b.HasIndex("GrupoRecurrenciaId");
+
                     b.HasIndex("MedioPagoId");
 
                     b.HasIndex("OperadorId");
 
                     b.ToTable("Citas");
+                });
+
+            modelBuilder.Entity("API.Features.Citas.CitaRespuestaCampo", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CampoActividadId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CitaId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("EsDatoSensible")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("FechaRegistroUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Valor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CampoActividadId");
+
+                    b.HasIndex("CitaId", "CampoActividadId")
+                        .IsUnique();
+
+                    b.ToTable("CitaRespuestasCampos");
                 });
 
             modelBuilder.Entity("API.Features.Usuarios.Cliente", b =>
@@ -507,6 +601,17 @@ namespace API.Migrations
                     b.Navigation("Categoria");
                 });
 
+            modelBuilder.Entity("API.Features.Catalogos.CampoActividad", b =>
+                {
+                    b.HasOne("API.Features.Catalogos.Actividad", "Actividad")
+                        .WithMany("CamposFormulario")
+                        .HasForeignKey("ActividadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Actividad");
+                });
+
             modelBuilder.Entity("API.Features.Catalogos.Ciudad", b =>
                 {
                     b.HasOne("API.Features.Catalogos.Departamento", "Departamento")
@@ -596,6 +701,25 @@ namespace API.Migrations
                     b.Navigation("Operador");
                 });
 
+            modelBuilder.Entity("API.Features.Citas.CitaRespuestaCampo", b =>
+                {
+                    b.HasOne("API.Features.Catalogos.CampoActividad", "CampoActividad")
+                        .WithMany()
+                        .HasForeignKey("CampoActividadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("API.Features.Citas.Cita", "Cita")
+                        .WithMany("RespuestasCampos")
+                        .HasForeignKey("CitaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CampoActividad");
+
+                    b.Navigation("Cita");
+                });
+
             modelBuilder.Entity("API.Features.Usuarios.Cliente", b =>
                 {
                     b.HasOne("API.Features.Usuarios.Usuario", "Usuario")
@@ -661,6 +785,8 @@ namespace API.Migrations
 
             modelBuilder.Entity("API.Features.Catalogos.Actividad", b =>
                 {
+                    b.Navigation("CamposFormulario");
+
                     b.Navigation("OperadorActividades");
 
                     b.Navigation("TarifasPorCiudad");
@@ -686,6 +812,11 @@ namespace API.Migrations
                     b.Navigation("Ciudades");
 
                     b.Navigation("Departamentos");
+                });
+
+            modelBuilder.Entity("API.Features.Citas.Cita", b =>
+                {
+                    b.Navigation("RespuestasCampos");
                 });
 
             modelBuilder.Entity("API.Features.Usuarios.Operador", b =>

@@ -1,3 +1,4 @@
+using API.Shared.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,7 +8,7 @@ namespace API.Features.Catalogos;
 /// Expone los catálogos dinámicos activos para las apps móviles y administración.
 /// </summary>
 /// <remarks>
-/// Flujo: Exploración de servicios, cobertura por ciudad y registro de prestadores.
+/// Flujo: Exploración de servicios, formularios dinámicos, cobertura por ciudad y registro de prestadores.
 /// Reglas: Entrega únicamente registros activos desde PostgreSQL y exige rol Administrador para escritura.
 /// </remarks>
 [ApiController]
@@ -48,6 +49,57 @@ public class CatalogosController : ControllerBase
     [HttpPost("actividades")]
     public async Task<IActionResult> CrearActividad([FromBody] CrearActividadDto dto) =>
         Ok(await _service.CrearActividadAsync(dto));
+
+    /// <summary>
+    /// Devuelve los campos configurables activos de una Actividad (filtrables por etapa Solicitud o Cierre).
+    /// </summary>
+    [HttpGet("actividades/{actividadId:int}/campos")]
+    public async Task<IActionResult> ObtenerCamposActividad(int actividadId, [FromQuery] EtapaFormulario? etapa = null)
+    {
+        var campos = await _repository.ObtenerCamposPorActividadAsync(actividadId, etapa);
+        var dtos = campos.Select(c => new CampoActividadDto(
+            c.Id,
+            c.ActividadId,
+            c.Etapa,
+            c.Clave,
+            c.Etiqueta,
+            c.TipoDato,
+            c.OpcionesJson,
+            c.Requerido,
+            c.EsDatoSensible,
+            c.Orden
+        ));
+        return Ok(dtos);
+    }
+
+    /// <summary>
+    /// Crea o actualiza un campo dinámico para el formulario de una Actividad (uso exclusivo de Administrador).
+    /// </summary>
+    [Authorize(Roles = "Administrador")]
+    [HttpPost("actividades/{actividadId:int}/campos")]
+    public async Task<IActionResult> GuardarCampoActividad(int actividadId, [FromBody] GuardarCampoActividadDto dto)
+    {
+        try
+        {
+            var campo = await _service.GuardarCampoActividadAsync(actividadId, dto);
+            return Ok(new CampoActividadDto(
+                campo.Id,
+                campo.ActividadId,
+                campo.Etapa,
+                campo.Clave,
+                campo.Etiqueta,
+                campo.TipoDato,
+                campo.OpcionesJson,
+                campo.Requerido,
+                campo.EsDatoSensible,
+                campo.Orden
+            ));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { Mensaje = ex.Message });
+        }
+    }
 
     [HttpGet("medios-transporte")]
     public async Task<IActionResult> ObtenerMediosTransporte()
